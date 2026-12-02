@@ -1,4 +1,4 @@
-// BIMI: look up a brand's logo URL via DNS-over-HTTPS.
+// BIMI: look up a brand's logo URL via the system's DNS or DNS-over-HTTPS.
 import { fetchOptions } from "./net.js";
 
 export const RESOLVERS = {
@@ -39,11 +39,30 @@ export function parseBimiRecord(txt) {
 
 const NXDOMAIN = 3;
 
-// Resolves null only when no BIMI record exists (cacheable) and rejects on
+function firstLogo(records) {
+  for (const txt of records) {
+    const logo = parseBimiRecord(txt);
+    if (logo) {
+      return logo;
+    }
+  }
+  return null;
+}
+
+// Resolves null only when no usable BIMI record exists (cacheable) and rejects on
 // transient failures (network, HTTP, SERVFAIL) so the caller retries later.
-export async function lookupBimiLogoUrl(orgDomain, resolver, fetchFn) {
+export async function lookupBimiLogoUrl(orgDomain, resolver, fetchFn, lookupTxt) {
+  const name = `default._bimi.${orgDomain}`;
+  if (resolver === "system") {
+    const records = await lookupTxt(name);
+    // The system answers the same for "no record" and "no connection".
+    if (!records.length) {
+      throw new Error("[qol] no DNS answer");
+    }
+    return firstLogo(records);
+  }
   const endpoint = RESOLVERS[resolver] ?? RESOLVERS.cloudflare;
-  const url = `${endpoint}?name=${encodeURIComponent(`default._bimi.${orgDomain}`)}&type=TXT`;
+  const url = `${endpoint}?name=${encodeURIComponent(name)}&type=TXT`;
   const response = await fetchFn(url, fetchOptions({ headers: { accept: "application/dns-json" } }));
   if (!response.ok) {
     throw new Error(`[qol] DoH HTTP ${response.status}`);
@@ -55,16 +74,10 @@ export async function lookupBimiLogoUrl(orgDomain, resolver, fetchFn) {
   if (json.Status !== 0) {
     throw new Error(`[qol] DoH status ${json.Status}`);
   }
-  for (const answer of json.Answer ?? []) {
-    if (answer.type !== TXT || typeof answer.data !== "string") {
-      continue;
-    }
-    // TXT data arrives as one or more quoted strings: "a" "b" → ab
-    const joined = answer.data.replace(/"\s*"/g, "").replace(/^"|"$/g, "");
-    const logo = parseBimiRecord(joined);
-    if (logo) {
-      return logo;
-    }
-  }
-  return null;
+  // TXT data arrives as one or more quoted strings: "a" "b" → ab
+  return firstLogo(
+    (json.Answer ?? [])
+      .filter(answer => answer.type === TXT && typeof answer.data === "string")
+      .map(answer => answer.data.replace(/"\s*"/g, "").replace(/^"|"$/g, ""))
+  );
 }

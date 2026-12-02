@@ -240,58 +240,62 @@
         <section class="page" id="page-icons" data-page="icons" hidden>
           <header class="page-head">
             <h2>Sender icons</h2>
-            <p>A logo for each sender your provider verified, initials for everyone else.</p>
+            <p>Initials or a photo for every sender, and logos from the internet if you like.</p>
           </header>
 
           <section class="panel" data-section="icons">
             <div class="panel-head">
               <div>
                 <h3>Show sender icons</h3>
-                <p>In the message list and next to the sender in the reading pane.</p>
+                <p>Initials, or the photo from your address book, in the message list and the reading pane.</p>
               </div>
               <input type="checkbox" class="switch" name="icons.enabled" aria-label="Show sender icons" />
             </div>
             <div class="panel-body">
-              <h4>Verification per account</h4>
-              <p class="hint">
-                Your provider stamps every mail it checked. <b>Detect</b> reads that stamp from your recent mail.
-                Only mail with a positive stamp gets a logo; fakes get initials with a red&nbsp;!.
-              </p>
-              <div id="accounts" class="accounts"></div>
-              <template id="accountRow">
-                <div class="account">
-                  <div class="account-name"></div>
-                  <div class="account-controls">
-                    <input type="text" class="text" placeholder="e.g. mx.google.com" spellcheck="false" aria-label="Trusted authserv-ids" />
-                    <button type="button" class="button detect">Detect</button>
-                  </div>
-                  <div class="detect-result" aria-live="polite"></div>
+              <div class="setting">
+                <div>
+                  <div class="label">Load external icons</div>
+                  <div class="hint">The logo of the sender's domain, for all senders or only for domains in your address book. Everyone else keeps their initials and is not looked up.</div>
                 </div>
-              </template>
+                <div class="segmented" role="radiogroup" aria-label="Load external icons">
+                  <label><input type="radio" name="icons.senders" value="off" /><span>Off</span></label>
+                  <label><input type="radio" name="icons.senders" value="contacts" /><span>Contacts</span></label>
+                  <label><input type="radio" name="icons.senders" value="all" /><span>All</span></label>
+                </div>
+              </div>
+              <p class="hint">
+                A logo shows which domain a mail names as its sender; it is no proof that the mail is genuine. If your mail
+                server reports that a mail failed its check, the mail gets initials with a red&nbsp;! instead.
+              </p>
 
               <details class="advanced">
                 <summary>Advanced</summary>
-                <div class="setting">
+                <div class="setting" data-external-icons>
                   <div>
                     <div class="label">Brand logos (BIMI)</div>
-                    <div class="hint">Official logos of big brands. The logo is downloaded from the brand's server, which can see your IP address.</div>
+                    <div class="hint">Official logos of big brands. The logo is downloaded from the brand's server, which can see your IP address. Senders outside your address book need a passed check (DMARC).</div>
                   </div>
-                  <input type="checkbox" class="switch" name="icons.bimi.enabled" aria-label="Use BIMI brand logos" />
+                  <div class="segmented" role="radiogroup" aria-label="Use BIMI brand logos">
+                    <label><input type="radio" name="icons.bimi.use" value="off" /><span>Off</span></label>
+                    <label><input type="radio" name="icons.bimi.use" value="contacts" /><span>Contacts</span></label>
+                    <label><input type="radio" name="icons.bimi.use" value="all" /><span>All</span></label>
+                  </div>
                 </div>
-                <div class="setting">
+                <div class="setting" id="bimiResolver" data-external-icons>
                   <div class="label">DNS resolver for BIMI</div>
                   <div class="segmented" role="radiogroup" aria-label="DNS resolver">
+                    <label><input type="radio" name="icons.bimi.resolver" value="system" /><span>System</span></label>
                     <label><input type="radio" name="icons.bimi.resolver" value="cloudflare" /><span>Cloudflare</span></label>
                     <label><input type="radio" name="icons.bimi.resolver" value="quad9" /><span>Quad9</span></label>
                   </div>
                 </div>
-                <div class="setting column">
+                <div class="setting column" data-external-icons>
                   <div class="label">Extra free-mail domains</div>
                   <div class="hint">Senders from these domains always get initials (gmail.com, gmx.de and others are built in).</div>
                   <input type="text" class="text" name="icons.freemailExtra" placeholder="example-mail.de, other-mail.com" spellcheck="false" />
                 </div>
                 <div class="setting">
-                  <div class="hint">Icons come from DuckDuckGo, which learns which domains mail you, not who. Senders' servers are never contacted.</div>
+                  <div class="hint">Logos come from DuckDuckGo, which learns which domains mail you, not who. Brand logos (BIMI) come from the brand's own server.</div>
                   <button type="button" class="button" id="clearCache">Clear icon cache</button>
                 </div>
               </details>

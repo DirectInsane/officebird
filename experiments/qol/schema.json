@@ -59,27 +59,14 @@
         "parameters": []
       },
       {
-        "name": "listServers",
+        "name": "lookupTxt",
         "type": "function",
         "async": true,
-        "description": "Lists the incoming servers of all accounts as [{ key, name, type }].",
-        "parameters": []
-      },
-      {
-        "name": "sampleAuthResults",
-        "type": "function",
-        "async": true,
-        "description": "Returns Authentication-Results values of the newest locally stored messages (reading at most 200 per folder) in every inbox and displayed folder as { [serverKey]: string[] }.",
+        "description": "Looks up the TXT records of a DNS name with the system's resolver. Returns string[], also empty when the lookup failed.",
         "parameters": [
           {
-            "name": "perFolder",
-            "type": "integer"
-          },
-          {
-            "name": "serverKey",
-            "type": "string",
-            "optional": true,
-            "description": "Only sample this account's folders."
+            "name": "name",
+            "type": "string"
           }
         ]
       },
@@ -145,7 +132,7 @@
       {
         "name": "onCardsRendered",
         "type": "function",
-        "description": "Fired with a batch of card descriptors ({ id, email, displayName, authResults, serverKey, generation }) that have no icon result yet.",
+        "description": "Fired with a batch of card descriptors ({ id, email, displayName, authResults, generation }) that have no icon result yet.",
         "parameters": [
           {
             "name": "cards",

@@ -6,7 +6,7 @@ const event = () => {
   return { listeners, addListener: fn => listeners.push(fn) };
 };
 
-function stubs({ compose, qolUpdateConfig, storageSet, showUpdateNotice, runtime } = {}) {
+function stubs({ stored, compose, qolUpdateConfig, storageSet, showUpdateNotice, runtime } = {}) {
   const calls = [];
   const record = (name, result) => (...args) => {
     calls.push([name, ...args]);
@@ -14,7 +14,6 @@ function stubs({ compose, qolUpdateConfig, storageSet, showUpdateNotice, runtime
   };
   const api = {
     qol: {
-      listServers: record("qol.listServers", []),
       init: record("qol.init", undefined),
       updateConfig: qolUpdateConfig ?? record("qol.updateConfig", undefined),
       clearIcons: record("qol.clearIcons", undefined),
@@ -25,7 +24,7 @@ function stubs({ compose, qolUpdateConfig, storageSet, showUpdateNotice, runtime
     },
     storage: {
       local: {
-        get: record("storage.get", {}),
+        get: record("storage.get", stored ? { settings: stored } : {}),
         set: storageSet ?? record("storage.set", undefined),
       },
       onChanged: event(),
@@ -170,4 +169,12 @@ test("a failing update notice or a missing onUpdateAvailable leaves the rest wor
   await loadBackground(missing.api);
   assert.ok(missing.calls.some(([n]) => n === "qol.init"), "the message list experiment starts");
   assert.equal(missing.api.runtime.onMessage.listeners.length, 1);
+});
+
+test("stored settings lose the server names of earlier versions", async () => {
+  const { api, calls } = stubs({ stored: { icons: { trustedByServer: { server1: ["mx.provider.example"] } } } });
+  await loadBackground(api);
+  const written = calls.find(([n, items]) => n === "storage.set" && items.settings);
+  assert.ok(written, "the cleaned settings are stored");
+  assert.ok(!("trustedByServer" in written[1].settings.icons));
 });

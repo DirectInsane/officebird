@@ -15,7 +15,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#install">Install</a> ·
-  <a href="#sender-verification">Sender verification</a> ·
+  <a href="#sender-logos">Sender logos</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#permissions">Permissions</a> ·
   <a href="#development">Development</a>
@@ -38,7 +38,7 @@ Officebird brings the parts of Outlook that people miss most to Thunderbird: a m
 
 | | |
 |---|---|
-| **Sender logos** | Each card shows the logo of the sender's company, but only after your mail provider confirmed the sender is genuine. A forged mail, for example one pretending to come from PayPal, gets plain initials and a red **!** instead. Photos from your address book come first; official brand logos (BIMI) are optional. The reading pane shows the same next to the sender's name. |
+| **Sender logos** | Each card shows initials, or the logo of the sender's domain if you turn on external icons. Mail that failed your mail server's check gets initials and a red **!** instead. Photos from your address book come first; logos can be limited to domains in your address book, and official brand logos (BIMI) are optional. The reading pane shows the same next to the sender's name. |
 | **Preview lines** | One to five lines of each mail's text below the subject, also for mails with large attachments. |
 | **Unread at a glance** | A blue bar and blue subject mark unread mail; clicking the bar toggles read and unread. Read mail fades back as far as you like. |
 | **Card look** | Your theme's cards, or outlined or filled ones. Hovering a card shows a delete button next to the star. |
@@ -98,28 +98,30 @@ To build it yourself instead, run `scripts/build.sh`; the file lands in `dist/of
 > [!TIP]
 > The [Clean themes](https://github.com/bakatamas/thunderbird-clean-themes) by [bakatamas](https://github.com/bakatamas) go well with Officebird.
 
-## Sender verification
+## Sender logos
 
-To trust a sender, Officebird needs to know which server checks your incoming mail. In the settings (*Add-ons and Themes → Officebird → Preferences*), click **Detect from this account's mail** for each account; it finds the name in your recent mail, for Gmail that's `mx.google.com`. You can also enter it by hand. Until then, cards show initials.
+By default Officebird shows initials and address book photos only and loads no icons from the internet. In the settings (*Add-ons and Themes → Officebird → Preferences → Sender icons*), *Load external icons* adds the logo of the sender's domain, for all senders or only for domains in your address book; free-mail domains such as gmail.com keep initials. Thunderbird's *Collected Addresses* count too.
+
+If your mail server checked a mail and reports a failure (`dmarc=fail` or `compauth=fail` in the topmost `Authentication-Results` header), the mail gets initials and a red **!**.
 
 > [!IMPORTANT]
-> Leave an account empty if its server doesn't add an `Authentication-Results` header. Otherwise a sender could forge one.
+> A logo shows which domain a mail names as its sender; it is no proof that the mail is genuine. Officebird shows your mail server's result and doesn't check mail itself.
 
 ## Privacy
 
 | What | Who sees it |
 |---|---|
-| Sender logos | DuckDuckGo learns which domains mail you, not who you are. Each domain is looked up at most once a month, without cookies or referrer. |
-| Brand logos (BIMI, off by default) | Your DNS-over-HTTPS resolver (Cloudflare or Quad9) sees the domain; the brand's logo server sees your IP address. |
+| Sender logos (off by default) | DuckDuckGo learns which domains mail you, not who you are. Each domain is looked up at most once a month, without cookies or referrer. |
+| Brand logos (BIMI, off by default) | Your DNS resolver (your system's, Cloudflare or Quad9) sees the domain; the brand's logo server sees your IP address. |
 | Update check | GitHub sees your IP address when Thunderbird looks for a new version, once a day. |
-| Previews and verification | Nobody. Both come from mail already on your computer, and Officebird never runs anything contained in a mail. |
+| Previews and failed checks | Nobody. Both come from mail already on your computer, and Officebird never runs anything contained in a mail. |
 
 ## Permissions
 
 | Permission | Why |
 |---|---|
-| Read your email messages | Previews, and the `Authentication-Results` header for sender verification |
-| Address books | Contact photos as avatars (read only) |
+| Read your email messages | Previews, and the `Authentication-Results` header with your mail server's check |
+| Address books | Contact photos as avatars and the domains of your contacts (read only) |
 | Storage | Settings and cached logos |
 | `icons.duckduckgo.com` | Sender logos |
 | All websites (optional, asked when you turn on BIMI) | Brand logos from the sender's own server |

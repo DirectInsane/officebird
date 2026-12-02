@@ -147,11 +147,6 @@ h4 {
   white-space: nowrap;
 }
 
-.pill.warn {
-  background: light-dark(#fff1d6, #3d2f12);
-  color: light-dark(#8a5300, #f0b44c);
-}
-
 .panel {
   background: var(--panel);
   border: 1px solid var(--panel-border);
@@ -275,40 +270,6 @@ input[type="color"]:focus-visible {
 
 .button:hover {
   border-color: var(--accent);
-}
-
-.button.detect {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-/* Accounts */
-.accounts {
-  display: grid;
-  gap: 10px;
-  margin: 8px 0 6px;
-}
-
-.account {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--field);
-  border: 1px solid var(--panel-border);
-}
-
-.account-name {
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.account-controls {
-  display: flex;
-  gap: 8px;
-}
-
-.account .text {
-  background: var(--panel);
 }
 
 .detect-result {
@@ -756,9 +717,5 @@ input[type="color"] {
 
   .mock-cell.sender {
     display: none;
-  }
-
-  .account-controls {
-    flex-direction: column;
   }
 }

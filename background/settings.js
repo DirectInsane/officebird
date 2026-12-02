@@ -5,9 +5,9 @@ const STORAGE_KEY = "settings";
 export const DEFAULT_SETTINGS = Object.freeze({
   icons: {
     enabled: true,
-    trustedByServer: {},
+    senders: "off",
     freemailExtra: [],
-    bimi: { enabled: false, resolver: "cloudflare" },
+    bimi: { use: "off", resolver: "system" },
   },
   preview: { enabled: true, lines: 2, tableLines: 1, tone: 45 },
   bar: { background: "#e8e8e8", text: "#333333", opacity: 60, compact: false },
@@ -29,7 +29,10 @@ export const DEFAULT_COMPOSE_STATE = Object.freeze({
 const RECENT_FONTS_MAX = 5;
 const FONT_NAME_MAX = 100;
 
-const RESOLVER_NAMES = ["cloudflare", "quad9"];
+// Whose icons are loaded from outside; photos and initials are local.
+const ICON_SENDERS = ["off", "all", "contacts"];
+const BIMI_USES = ["off", "contacts", "all"];
+const RESOLVER_NAMES = ["system", "cloudflare", "quad9"];
 // Must match CARD_LOOKS in experiments/qol/styles.mjs.
 export const CARD_LOOKS = ["theme", "outline", "filled", "both"];
 // Must match qolFormatting.STYLE_SET_KEYS in experiments/compose/formatting.js.
@@ -38,8 +41,6 @@ export const SEARCH_SCOPES = ["folder", "all"];
 export const TODAY_HIGHLIGHTS = ["red", "accent", "custom"];
 // Must match qolDateFormat.STYLES in experiments/qol/dateformat.js.
 export const DATE_STYLES = ["smart", "relative", "date", "datetime", "thunderbird"];
-// Thunderbird's incoming server keys look like "server1".
-const SERVER_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 
 function obj(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -81,12 +82,21 @@ function fontNames(value) {
   return [...new Set(names)].slice(0, RECENT_FONTS_MAX);
 }
 
-function serverLists(value) {
-  const entries = Object.entries(obj(value))
-    .filter(([key]) => SERVER_KEY.test(key))
-    .map(([key, ids]) => [key, list(ids)])
-    .filter(([, ids]) => ids.length);
-  return Object.fromEntries(entries);
+// Up to 0.5.0 logos were set up by naming each account's server.
+function iconSenders({ senders, trustedByServer }) {
+  if (ICON_SENDERS.includes(senders)) {
+    return senders;
+  }
+  const setUp = Object.values(obj(trustedByServer)).some(ids => Array.isArray(ids) && ids.length);
+  return setUp ? "all" : DEFAULT_SETTINGS.icons.senders;
+}
+
+// Up to 0.5.0 BIMI was a switch.
+function bimiUse({ use, enabled }) {
+  if (BIMI_USES.includes(use)) {
+    return use;
+  }
+  return enabled === true ? "all" : DEFAULT_SETTINGS.icons.bimi.use;
 }
 
 export function normalizeSettings(raw) {
@@ -104,10 +114,10 @@ export function normalizeSettings(raw) {
   return {
     icons: {
       enabled: bool(icons.enabled, d.icons.enabled),
-      trustedByServer: serverLists(icons.trustedByServer),
+      senders: iconSenders(icons),
       freemailExtra: list(icons.freemailExtra),
       bimi: {
-        enabled: bool(bimi.enabled, d.icons.bimi.enabled),
+        use: bimiUse(bimi),
         resolver: RESOLVER_NAMES.includes(bimi.resolver) ? bimi.resolver : d.icons.bimi.resolver,
       },
     },
@@ -165,20 +175,6 @@ export function normalizeComposeState(raw) {
       highlight: color(colors.highlight, d.lastColors.highlight),
     },
   };
-}
-
-// Trust is per account: one account's authserv-id proves nothing about mail to
-// another account, whose server may not add (or strip) Authentication-Results.
-export function trustedIdsFor(s, serverKey) {
-  const lists = s.icons.trustedByServer;
-  return typeof serverKey === "string" && Object.hasOwn(lists, serverKey) ? lists[serverKey] : [];
-}
-
-// Drops lists of deleted accounts so a later account reusing the server key
-// doesn't inherit them.
-export function pruneServers(s, serverKeys) {
-  const keep = Object.entries(s.icons.trustedByServer).filter(([key]) => serverKeys.includes(key));
-  return { ...s, icons: { ...s.icons, trustedByServer: Object.fromEntries(keep) } };
 }
 
 export function toExperimentConfig(s) {

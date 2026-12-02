@@ -1,14 +1,4 @@
-// Authentication-Results (RFC 8601) parsing and the trust decision for icons.
-import { domainOf, isAligned } from "./domain.js";
-
-// Share of sampled mails one authserv-id needs before Detect fills it in.
-const DOMINANT_SHARE = 0.6;
-
-// Gmail reports only the agent or user identifier (header.i=@example.com),
-// which is the signing domain or a subdomain of it.
-function dkimDomain(props) {
-  return props["header.d"] || domainOf(props["header.i"]);
-}
+// Authentication-Results (RFC 8601) parsing: did the receiving server reject the sender?
 
 function tokenize(value) {
   const segments = [[]];
@@ -57,17 +47,14 @@ function tokenize(value) {
   return segments;
 }
 
-// Several headers arrive one per line, topmost first; only the topmost was added
-// by the user's own receiving server, the others may come from the sender.
+// Several headers arrive one per line, topmost first; the topmost is the last server's.
+// Some servers leave out their name (authserv-id) and start with the first result.
 export function parseAuthResults(raw) {
-  if (typeof raw !== "string") {
+  if (typeof raw !== "string" || !raw) {
     return null;
   }
-  const [head = [], ...segments] = tokenize(raw.split(/\r?\n/)[0]);
-  const authservId = (head[0] || "").toLowerCase();
-  if (!authservId || authservId.includes("=")) {
-    return null;
-  }
+  const [head, ...rest] = tokenize(raw.split(/\r?\n/)[0]);
+  const segments = head[0]?.includes("=") ? [head, ...rest] : rest;
   const results = [];
   for (const [methodToken, ...propTokens] of segments) {
     const eq = methodToken?.indexOf("=") ?? -1;
@@ -87,39 +74,15 @@ export function parseAuthResults(raw) {
       props,
     });
   }
-  return { authservId, results };
+  return results;
 }
 
-export function evaluateAuth(raw, fromDomain, trustedIds) {
-  const failed = { authenticated: false, dmarcPass: false };
-  const parsed = parseAuthResults(raw);
-  if (!parsed || !trustedIds.some(id => id.toLowerCase() === parsed.authservId)) {
-    return failed;
-  }
-  const dmarc = parsed.results.filter(r => r.method === "dmarc");
-  const dmarcPass = dmarc.length > 0 && dmarc.every(r => r.result === "pass");
-  const dkimAligned = parsed.results.some(
-    r => r.method === "dkim" && r.result === "pass" && isAligned(dkimDomain(r.props), fromDomain)
-  );
-  return { authenticated: dmarcPass || dkimAligned, dmarcPass };
-}
-
-// The user's own provider writes the topmost header of every message, so it
-// dominates the ranking.
-export function rankAuthservIds(rawList) {
-  const counts = new Map();
-  for (const raw of rawList) {
-    const id = parseAuthResults(raw)?.authservId;
-    if (id && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(id)) {
-      counts.set(id, (counts.get(id) || 0) + 1);
-    }
-  }
-  return [...counts]
-    .map(([id, count]) => ({ id, count }))
-    .sort((a, b) => b.count - a.count);
-}
-
-export function dominantAuthservId(ranked) {
-  const total = ranked.reduce((sum, entry) => sum + entry.count, 0);
-  return total && ranked[0].count / total >= DOMINANT_SHARE ? ranked[0].id : null;
+// SPF and DKIM results alone don't count as failed: forwarding breaks them.
+export function evaluateAuth(raw) {
+  const results = parseAuthResults(raw) ?? [];
+  const of = method => results.filter(r => r.method === method);
+  const dmarc = of("dmarc");
+  // compauth is Microsoft's overall verdict.
+  const failed = [...dmarc, ...of("compauth")].some(r => r.result === "fail");
+  return { failed, dmarcPass: dmarc.length > 0 && dmarc.every(r => r.result === "pass") };
 }

@@ -43,3 +43,15 @@ test("logo URLs on IP literals, localhost or single-label hosts are rejected", (
   assert.equal(parseBimiRecord("v=BIMI1; l=https://ex.com:8443/logo.svg"), "https://ex.com:8443/logo.svg");
   assert.equal(parseBimiRecord("v=BIMI1; l=https://1.example/logo.svg"), "https://1.example/logo.svg");
 });
+
+test("system DNS answers are read without any fetch", async () => {
+  const noFetch = async () => { throw new Error("no fetch expected"); };
+  const lookup = answers => lookupBimiLogoUrl("example.com", "system", noFetch, async () => answers);
+  assert.equal(await lookup(["v=spf1 -all", "v=BIMI1; l=https://ex.com/logo.svg"]), "https://ex.com/logo.svg");
+  assert.equal(await lookup(["v=BIMI1; l="]), null);
+});
+
+test("an empty or failed system DNS answer rejects, since it may be a failed lookup", async () => {
+  await assert.rejects(lookupBimiLogoUrl("example.com", "system", null, async () => []));
+  await assert.rejects(lookupBimiLogoUrl("example.com", "system", null, async () => { throw new Error("offline"); }));
+});

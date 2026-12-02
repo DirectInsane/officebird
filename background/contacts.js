@@ -1,6 +1,9 @@
-// Address book photo lookup (MV2 `contacts` API), memoized per address.
+// Address book lookups (MV2 `contacts` API): photos, memoized per address, and the
+// domains of all contacts.
+import { domainOf, orgDomain } from "./domain.js";
 
 const memo = new Map();
+let domains = null; // promise of a Set of main domains
 const AVATAR_PX = 64;
 
 async function toAvatarDataUrl(file) {
@@ -40,6 +43,38 @@ export function lookupContactPhoto(email) {
   return memo.get(email);
 }
 
-export function clearContactPhotoCache() {
+async function readDomains() {
+  const found = new Set();
+  // Remote (LDAP) books would be a network request.
+  const books = (await messenger.addressBooks.list()).filter(book => !book.remote);
+  for (const book of books) {
+    const nodes = await messenger.contacts.list(book.id).catch(() => []);
+    for (const { properties = {} } of nodes) {
+      for (const email of [properties.PrimaryEmail, properties.SecondEmail]) {
+        const domain = domainOf(email);
+        if (domain) {
+          found.add(orgDomain(domain));
+        }
+      }
+    }
+  }
+  return found;
+}
+
+// `domain` must be a main domain, see orgDomain().
+export async function isContactDomain(domain) {
+  const reading = (domains ??= readDomains());
+  try {
+    return (await reading).has(domain);
+  } catch {
+    if (domains === reading) {
+      domains = null;
+    }
+    return false;
+  }
+}
+
+export function clearContactCache() {
   memo.clear();
+  domains = null;
 }

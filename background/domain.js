@@ -1,4 +1,4 @@
-// Email address → domain → organizational domain, and DKIM alignment.
+// Email address → domain → organizational domain.
 
 // Public suffixes with two labels that are common in mail. Not a full PSL;
 // unknown suffixes fall back to "last two labels".
@@ -43,18 +43,4 @@ export function orgDomain(domain) {
   const ccSecondLevel = tld.length === 2 && GENERIC_SECOND_LEVEL.has(second);
   const keep = TWO_PART_SUFFIXES.has(lastTwo) || ccSecondLevel ? 3 : 2;
   return labels.slice(-keep).join(".");
-}
-
-// Equal or parent/child only: siblings under a shared suffix
-// (evil.com.sg vs bank.com.sg) must never align.
-export function isAligned(dkimDomain, fromDomain) {
-  if (!dkimDomain || !fromDomain) {
-    return false;
-  }
-  const d = dkimDomain.toLowerCase().replace(/\.$/, "");
-  const f = fromDomain.toLowerCase().replace(/\.$/, "");
-  if (!d.includes(".") || !f.includes(".")) {
-    return false;
-  }
-  return d === f || f.endsWith("." + d) || d.endsWith("." + f);
 }

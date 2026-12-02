@@ -2,20 +2,17 @@
 import {
   normalizeSettings,
   toExperimentConfig,
-  pruneServers,
   normalizeComposeState,
   COMPOSE_STATE_KEY,
 } from "./settings.js";
 import { createIconResolver } from "./icons.js";
 import { IconCache, idbStore } from "./cache.js";
-import { lookupContactPhoto, clearContactPhotoCache } from "./contacts.js";
-import { rankAuthservIds, dominantAuthservId } from "./auth.js";
+import { lookupContactPhoto, isContactDomain, clearContactCache } from "./contacts.js";
 import { buildStylesheet } from "../experiments/qol/styles.mjs";
 import { initialsFor, colorFor } from "../experiments/qol/avatar.mjs";
 
 const BIMI_ORIGINS = { origins: ["https://*/*"] };
 const RESULT_BATCH_MS = 30;
-const SAMPLES_PER_FOLDER = 50;
 const THUNDERBIRD_SETTINGS = ["listView", "markReadOnView", "unifiedFolders", "glodaIndex"];
 // Thunderbird's Today Pane settings, changed by the qolTodayPane experiment.
 const CALENDAR_SETTINGS = ["todayPaneShown", "weekNumbers", "agendaDays"];
@@ -36,13 +33,10 @@ try {
 
 async function loadStoredSettings() {
   const storage = browser.storage.local;
-  const servers = await messenger.qol.listServers();
-  const keys = servers.map(server => server.key);
   const { settings: stored } = await storage.get("settings");
-  let loaded = normalizeSettings(stored);
-  const pruned = keys.length ? pruneServers(loaded, keys) : loaded;
-  if (JSON.stringify(pruned) !== JSON.stringify(loaded)) {
-    loaded = pruned;
+  const loaded = normalizeSettings(stored);
+  // Settings of earlier versions are stored in today's form.
+  if (stored && JSON.stringify(stored) !== JSON.stringify(loaded)) {
     await storage.set({ settings: loaded });
   }
   return loaded;
@@ -55,16 +49,18 @@ const cache = new IconCache(idbStore());
 
 // BIMI stays off until the optional host permission has been granted.
 function effectiveSettings() {
-  if (!settings.icons.bimi.enabled || bimiAllowed) {
+  if (bimiAllowed) {
     return settings;
   }
-  return { ...settings, icons: { ...settings.icons, bimi: { ...settings.icons.bimi, enabled: false } } };
+  return { ...settings, icons: { ...settings.icons, bimi: { ...settings.icons.bimi, use: "off" } } };
 }
 
 const resolver = createIconResolver({
   cache,
   fetchFn: (url, options) => fetch(url, options),
   lookupContactPhoto,
+  isContactDomain,
+  lookupTxt: name => messenger.qol.lookupTxt(name),
   getSettings: effectiveSettings,
 });
 
@@ -212,7 +208,7 @@ browser.permissions.onAdded.addListener(onPermissionsChanged);
 browser.permissions.onRemoved.addListener(onPermissionsChanged);
 
 async function onContactsChanged() {
-  clearContactPhotoCache();
+  clearContactCache();
   await messenger.qol.clearIcons();
 }
 messenger.contacts.onCreated.addListener(onContactsChanged);
@@ -229,11 +225,7 @@ browser.runtime.onMessage.addListener(async message => {
           ...((await callSearch("getFeatures")) ?? { search: false }),
           ...((await callTodayPane("getFeatures")) ?? { todayPane: false }),
         },
-        trustedConfigured: Object.keys(settings.icons.trustedByServer).length > 0,
-        bimiAllowed,
       };
-    case "listServers":
-      return messenger.qol.listServers();
     case "getThunderbirdSettings":
       return {
         ...(await messenger.qol.getThunderbirdSettings()),
@@ -250,14 +242,9 @@ browser.runtime.onMessage.addListener(async message => {
       return messenger.qol.setThunderbirdSetting(message.name, message.name === "listView" ? message.value : Boolean(message.value));
     case "applyViewToAllFolders":
       return messenger.qol.applyViewToAllFolders(message.mode === "threaded" ? "threaded" : "grouped");
-    case "detectAuthservIds": {
-      const samples = await messenger.qol.sampleAuthResults(SAMPLES_PER_FOLDER, message.serverKey);
-      const ranked = rankAuthservIds(samples[message.serverKey] ?? []);
-      return { ranked, dominant: dominantAuthservId(ranked) };
-    }
     case "clearCache":
       await cache.clear();
-      clearContactPhotoCache();
+      clearContactCache();
       await messenger.qol.clearIcons();
       return { ok: true };
   }

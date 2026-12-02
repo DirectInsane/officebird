@@ -50,7 +50,7 @@ const LOREM = "Hallo zusammen, anbei die Zusammenfassung der letzten Woche. Wir 
 
 msg({ from: "GitHub <noreply@github.com>", subject: "[repo] New pull request opened", auth: ["mx.test.local; dkim=pass header.d=github.com; spf=pass; dmarc=pass header.from=github.com"], body: "A new pull request was opened by octocat. " + LOREM });
 msg({ from: "Anna Smith <anna.smith@gmx.de>", subject: "Kaffee morgen?", auth: ["mx.test.local; dkim=pass header.d=gmx.de; dmarc=pass header.from=gmx.de"], body: "Hi! Hast du morgen Zeit für einen Kaffee? " + LOREM });
-msg({ from: "PayPal <service@paypal.com>", subject: "Your account is limited", auth: [], body: "Please verify your account immediately by clicking the link below." });
+msg({ from: "PayPal <service@paypal.com>", subject: "Your account is limited", auth: ["mx.test.local; dmarc=fail header.from=paypal.com"], body: "Please verify your account immediately by clicking the link below." });
 msg({ from: "\"Doe, John\" <john@mail.example.co.uk>", subject: "Quarterly report", auth: ["mx.test.local 1; dkim=pass header.d=example.co.uk; dmarc=none"], body: "Please find the quarterly report attached. " + LOREM });
 msg({ from: "Amazon <ship-confirm@amazon.de>", subject: "Two auth headers: top fail, bottom pass", auth: ["mx.test.local; dmarc=fail header.from=amazon.de", "mx.test.local; dmarc=pass header.from=amazon.de"], body: "Your order has shipped." });
 msg({ from: "Newsletter <news@mozilla.org>", subject: "HTML with remote image", auth: ["mx.test.local; dkim=pass header.d=mozilla.org; dmarc=pass header.from=mozilla.org"], html: true, body: "<html><body><p>Remote image below:</p><img src=\"https://www.mozilla.org/media/img/favicons/mozilla/favicon-196x196.png\"></body></html>" });

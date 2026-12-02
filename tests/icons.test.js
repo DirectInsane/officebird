@@ -6,22 +6,35 @@ import { normalizeSettings } from "../background/settings.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9]);
 const AUTH_OK = "mx.provider.example; dkim=pass header.d=example.com; dmarc=pass header.from=example.com";
-const AUTH_DKIM_ONLY = "mx.provider.example; dkim=pass header.d=example.com; dmarc=none";
+const AUTH_FAIL = "mx.provider.example; dkim=none; dmarc=fail header.from=example.com";
+const DDG = "https://icons.duckduckgo.com/ip3/example.com.ico";
 
-function setup({ settings = {}, fetchFn, contact = null } = {}) {
+function setup({ settings = {}, fetchFn, contact = null, contactDomains = [], lookupTxt = async () => [] } = {}) {
   const calls = [];
-  const s = normalizeSettings({ icons: { trustedByServer: { server1: ["mx.provider.example"] }, ...settings } });
+  const s = normalizeSettings({ icons: { senders: "all", ...settings } });
   const fetchImpl = fetchFn ?? (async () => new Response(PNG, { status: 200, headers: { "content-type": "image/png" } }));
   const resolver = createIconResolver({
     cache: new IconCache(memoryStore()),
     fetchFn: async (url, opts) => { calls.push({ url, opts }); return fetchImpl(url, opts); },
     lookupContactPhoto: async () => contact,
+    isContactDomain: async domain => contactDomains.includes(domain),
+    lookupTxt,
     getSettings: () => s,
   });
   return { resolver, calls };
 }
 
-const card = (email, authResults = AUTH_OK, serverKey = "server1") => ({ id: `f#${email}`, email, displayName: "", authResults, serverKey });
+async function bimiFetch(url) {
+  if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
+    return new Response(JSON.stringify({ Status: 0, Answer: [{ type: 16, data: '"v=BIMI1; l=https://ex.com/logo.svg"' }] }));
+  }
+  if (url === "https://ex.com/logo.svg") {
+    return new Response("<svg/>", { status: 200, headers: { "content-type": "image/svg+xml" } });
+  }
+  return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
+}
+
+const card = (email, authResults = AUTH_OK) => ({ id: `f#${email}`, email, displayName: "", authResults });
 
 test("contact photo wins without any fetch", async () => {
   const { resolver, calls } = setup({ contact: "data:c" });
@@ -35,18 +48,41 @@ test("freemail gives initials", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("unauthenticated gives unverified initials", async () => {
-  const { resolver, calls } = setup();
-  assert.deepEqual(await resolver.resolve(card("a@example.com", "")), { dataUrl: null, unverified: true });
+test("mail that failed the check gives initials with a marker and no lookup", async () => {
+  const { resolver, calls } = setup({ settings: { bimi: { use: "all" } }, contactDomains: ["example.com"] });
+  assert.deepEqual(await resolver.resolve(card("a@example.com", AUTH_FAIL)), { dataUrl: null, unverified: true });
   assert.equal(calls.length, 0);
 });
 
-test("without any trusted authserv-id, unauthenticated cards get no marker", async () => {
-  const { resolver } = setup({ settings: { trustedByServer: {} } });
-  assert.deepEqual(await resolver.resolve(card("a@example.com")), { dataUrl: null, unverified: false });
+test("mail without a failed check gets the logo", async () => {
+  for (const authResults of ["", AUTH_OK, "dkim=none; dmarc=none", "mx.provider.example; spf=fail"]) {
+    const { resolver, calls } = setup();
+    const result = await resolver.resolve(card("a@example.com", authResults));
+    assert.match(result.dataUrl, /^data:image\/png/, authResults);
+    assert.equal(result.unverified, false);
+    assert.deepEqual(calls.map(c => c.url), [DDG]);
+  }
 });
 
-test("authenticated sender uses DuckDuckGo with private fetch options", async () => {
+test("with external icons off nothing is looked up, photos and the marker stay", async () => {
+  const settings = { senders: "off", bimi: { use: "all" } };
+  const { resolver, calls } = setup({ settings, contactDomains: ["example.com"], fetchFn: bimiFetch });
+  assert.deepEqual(await resolver.resolve(card("a@example.com")), { dataUrl: null, unverified: false });
+  assert.deepEqual(await resolver.resolve(card("a@example.com", AUTH_FAIL)), { dataUrl: null, unverified: true });
+  assert.equal(calls.length, 0);
+  const withPhoto = setup({ settings, contact: "data:c" });
+  assert.deepEqual(await withPhoto.resolver.resolve(card("a@example.com")), { dataUrl: "data:c", unverified: false });
+});
+
+test("logos can be limited to domains in the address book", async () => {
+  const { resolver, calls } = setup({ settings: { senders: "contacts", bimi: { use: "all" } }, contactDomains: ["example.com"], fetchFn: async () => new Response(PNG, { status: 200, headers: { "content-type": "image/png" } }) });
+  assert.deepEqual(await resolver.resolve(card("a@other.com", "mx.provider.example; dmarc=pass")), { dataUrl: null, unverified: false });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await resolver.resolve(card("a@other.com", "mx.provider.example; dmarc=fail")), { dataUrl: null, unverified: true });
+  assert.match((await resolver.resolve(card("a@mail.example.com", ""))).dataUrl, /^data:image\/png/);
+});
+
+test("the sender's main domain is looked up at DuckDuckGo with private fetch options", async () => {
   const { resolver, calls } = setup();
   const result = await resolver.resolve(card("a@mail.example.com"));
   assert.match(result.dataUrl, /^data:image\/png;base64,/);
@@ -58,26 +94,58 @@ test("authenticated sender uses DuckDuckGo with private fetch options", async ()
   assert.equal(calls[0].opts.cache, "no-store");
 });
 
-test("BIMI is used first when enabled and dmarc passes", async () => {
-  const fetchFn = async url => {
-    if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
-      return new Response(JSON.stringify({ Status: 0, Answer: [{ type: 16, data: '"v=BIMI1; l=https://ex.com/logo.svg"' }] }));
-    }
-    if (url === "https://ex.com/logo.svg") {
-      return new Response("<svg/>", { status: 200, headers: { "content-type": "image/svg+xml" } });
-    }
-    throw new Error("unexpected " + url);
-  };
-  const { resolver, calls } = setup({ settings: { bimi: { enabled: true } }, fetchFn });
-  const result = await resolver.resolve(card("a@example.com"));
-  assert.match(result.dataUrl, /^data:image\/svg\+xml;base64,/);
-  assert.ok(!calls.some(c => c.url.includes("duckduckgo")));
+async function usesBimi({ use, contactDomains, authResults, resolver: dns = "cloudflare" }) {
+  const { resolver, calls } = setup({ settings: { bimi: { use, resolver: dns } }, contactDomains, fetchFn: bimiFetch });
+  const result = await resolver.resolve(card("a@example.com", authResults));
+  const bimi = calls.some(c => !c.url.includes("duckduckgo"));
+  assert.match(result.dataUrl, bimi ? /^data:image\/svg/ : /^data:image\/png/);
+  return bimi;
+}
+
+test("BIMI is off by default", async () => {
+  assert.equal(await usesBimi({ contactDomains: ["example.com"], authResults: AUTH_OK }), false);
 });
 
-test("BIMI is skipped when only dkim passes", async () => {
-  const { resolver, calls } = setup({ settings: { bimi: { enabled: true } } });
-  await resolver.resolve(card("a@example.com", AUTH_DKIM_ONLY));
-  assert.deepEqual(calls.map(c => c.url), ["https://icons.duckduckgo.com/ip3/example.com.ico"]);
+test("BIMI for contacts covers their domains, checked or not, and nobody else", async () => {
+  const contactDomains = ["example.com"];
+  assert.equal(await usesBimi({ use: "contacts", contactDomains, authResults: "" }), true);
+  assert.equal(await usesBimi({ use: "contacts", contactDomains, authResults: AUTH_OK }), true);
+  assert.equal(await usesBimi({ use: "contacts", authResults: AUTH_OK }), false);
+});
+
+test("BIMI for all covers other domains only when dmarc passes", async () => {
+  assert.equal(await usesBimi({ use: "all", authResults: AUTH_OK }), true);
+  assert.equal(await usesBimi({ use: "all", authResults: "mx.provider.example; dkim=pass header.d=example.com; dmarc=none" }), false);
+  assert.equal(await usesBimi({ use: "all", contactDomains: ["example.com"], authResults: "" }), true);
+});
+
+test("the BIMI logo download refuses redirects", async () => {
+  const { resolver, calls } = setup({ settings: { bimi: { use: "all", resolver: "cloudflare" } }, fetchFn: bimiFetch });
+  await resolver.resolve(card("a@example.com"));
+  assert.equal(calls.find(c => c.url === "https://ex.com/logo.svg").opts.redirect, "error");
+});
+
+test("BIMI over the system DNS contacts no DNS-over-HTTPS server", async () => {
+  const names = [];
+  const lookupTxt = async name => { names.push(name); return ["v=BIMI1; l=https://ex.com/logo.svg"]; };
+  const { resolver, calls } = setup({ settings: { bimi: { use: "all", resolver: "system" } }, fetchFn: bimiFetch, lookupTxt });
+  assert.match((await resolver.resolve(card("a@example.com"))).dataUrl, /^data:image\/svg/);
+  assert.deepEqual(names, ["default._bimi.example.com"]);
+  assert.deepEqual(calls.map(c => c.url), ["https://ex.com/logo.svg"]);
+});
+
+test("an empty system DNS answer is retried later, not stored", async () => {
+  const store = memoryStore();
+  const make = answers => createIconResolver({
+    cache: new IconCache(store),
+    fetchFn: bimiFetch,
+    lookupContactPhoto: async () => null,
+    isContactDomain: async () => false,
+    lookupTxt: async () => answers,
+    getSettings: () => normalizeSettings({ icons: { senders: "all", bimi: { use: "all", resolver: "system" } } }),
+  });
+  assert.match((await make([]).resolve(card("a@example.com"))).dataUrl, /^data:image\/png/);
+  assert.match((await make(["v=BIMI1; l=https://ex.com/logo.svg"]).resolve(card("a@example.com"))).dataUrl, /^data:image\/svg/);
 });
 
 test("cache hit avoids a second fetch for the same domain", async () => {
@@ -139,7 +207,9 @@ test("transient failures are not persisted, definitive ones are", async () => {
     cache: new IconCache(store),
     fetchFn,
     lookupContactPhoto: async () => null,
-    getSettings: () => normalizeSettings({ icons: { trustedByServer: { server1: ["mx.provider.example"] } } }),
+    isContactDomain: async () => false,
+    lookupTxt: async () => [],
+    getSettings: () => normalizeSettings({ icons: { senders: "all" } }),
   });
   await make(async () => { throw new Error("offline"); }).resolve(card("a@example.com"));
   await make(async () => new Response("", { status: 503 })).resolve(card("a@example.com"));
@@ -155,24 +225,8 @@ test("transient failures are not persisted, definitive ones are", async () => {
 
 test("missing email and disabled icons", async () => {
   const { resolver } = setup();
-  assert.deepEqual(await resolver.resolve({ id: "x", email: "", displayName: "", authResults: AUTH_OK, serverKey: "server1" }), { dataUrl: null, unverified: false });
+  assert.deepEqual(await resolver.resolve({ id: "x", email: "", displayName: "", authResults: AUTH_OK }), { dataUrl: null, unverified: false });
   const off = setup({ settings: { enabled: false } });
   assert.deepEqual(await off.resolver.resolve(card("a@example.com")), { dataUrl: null, unverified: false });
   assert.equal(off.calls.length, 0);
-});
-
-test("another account's trusted id is not trusted on mail to an account without one", async () => {
-  // server2's provider adds no Authentication-Results; a sender forges one with server1's id.
-  const { resolver, calls } = setup();
-  assert.deepEqual(await resolver.resolve(card("a@example.com", AUTH_OK, "server2")), { dataUrl: null, unverified: false });
-  assert.deepEqual(await resolver.resolve({ ...card("a@example.com"), serverKey: undefined }), { dataUrl: null, unverified: false });
-  assert.equal(calls.length, 0);
-});
-
-test("each account is checked against its own provider", async () => {
-  const { resolver, calls } = setup({ settings: { trustedByServer: { server1: ["mx.provider.example"], server2: ["mx.google.com"] } } });
-  const google = "mx.google.com; dkim=pass header.i=@example.com; dmarc=pass header.from=example.com";
-  assert.match((await resolver.resolve(card("a@example.com", google, "server2"))).dataUrl, /^data:image\/png/);
-  assert.deepEqual(await resolver.resolve(card("b@other.com", google, "server1")), { dataUrl: null, unverified: true });
-  assert.equal(calls.length, 1);
 });

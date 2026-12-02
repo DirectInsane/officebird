@@ -5,7 +5,6 @@ import { evaluateAuth } from "./auth.js";
 import { responseToDataUrl } from "./image.js";
 import { lookupBimiLogoUrl } from "./bimi.js";
 import { fetchOptions } from "./net.js";
-import { trustedIdsFor } from "./settings.js";
 
 const MAX_IN_FLIGHT = 4;
 const TRANSIENT_BACKOFF_MS = 10 * 60 * 1000;
@@ -48,7 +47,7 @@ function createLimiter(max) {
   };
 }
 
-export function createIconResolver({ cache, fetchFn, lookupContactPhoto, getSettings, now = Date.now }) {
+export function createIconResolver({ cache, fetchFn, lookupContactPhoto, isContactDomain, lookupTxt, getSettings, now = Date.now }) {
   const limit = createLimiter(MAX_IN_FLIGHT);
   const pending = new Map();
   const backoff = new Map(); // cache key → retry-after timestamp (ms)
@@ -84,8 +83,9 @@ export function createIconResolver({ cache, fetchFn, lookupContactPhoto, getSett
 
   async function bimiIcon(domain, resolver) {
     return cached(`bimi:${domain}`, "bimi", async () => {
-      const logoUrl = await lookupBimiLogoUrl(domain, resolver, limitedFetch);
-      return logoUrl ? responseToDataUrl(await limitedFetch(logoUrl, fetchOptions())) : null;
+      const logoUrl = await lookupBimiLogoUrl(domain, resolver, limitedFetch, lookupTxt);
+      // A redirect could lead into the user's own network.
+      return logoUrl ? responseToDataUrl(await limitedFetch(logoUrl, fetchOptions({ redirect: "error" }))) : null;
     });
   }
 
@@ -96,8 +96,7 @@ export function createIconResolver({ cache, fetchFn, lookupContactPhoto, getSett
   }
 
   async function resolve(card) {
-    const all = getSettings();
-    const settings = all.icons;
+    const settings = getSettings().icons;
     const fromDomain = domainOf(card.email);
     if (!settings.enabled || !fromDomain) {
       return INITIALS;
@@ -113,16 +112,20 @@ export function createIconResolver({ cache, fetchFn, lookupContactPhoto, getSett
     if (card.authResults === null) {
       return PENDING;
     }
-    // Only the provider of the account the mail arrived in vouches for it.
-    const trusted = trustedIdsFor(all, card.serverKey);
-    const auth = evaluateAuth(card.authResults, fromDomain, trusted);
-    if (!auth.authenticated) {
-      // Without a trusted provider nothing can be verified; a warning on
-      // every card would only be noise.
-      return trusted.length ? UNVERIFIED : INITIALS;
+    const { failed, dmarcPass } = evaluateAuth(card.authResults);
+    if (failed) {
+      return UNVERIFIED;
     }
-    if (settings.bimi.enabled && auth.dmarcPass) {
-      const logo = await bimiIcon(domain, settings.bimi.resolver);
+    if (settings.senders === "off") {
+      return INITIALS;
+    }
+    const { use, resolver } = settings.bimi;
+    const contact = (settings.senders === "contacts" || use !== "off") && (await isContactDomain(domain));
+    if (settings.senders === "contacts" && !contact) {
+      return INITIALS;
+    }
+    if (use !== "off" && (contact || (use === "all" && dmarcPass))) {
+      const logo = await bimiIcon(domain, resolver);
       if (logo) {
         return { dataUrl: logo, unverified: false };
       }

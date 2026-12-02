@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SETTINGS, normalizeSettings, toExperimentConfig, loadSettings, saveSettings,
-  trustedIdsFor, pruneServers, normalizeComposeState, STYLE_SETS, TODAY_HIGHLIGHTS,
+  normalizeComposeState, STYLE_SETS, TODAY_HIGHLIGHTS,
 } from "../background/settings.js";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -16,14 +16,15 @@ test("hostile and out-of-range values are clamped or replaced", () => {
   const s = normalizeSettings({
     preview: { lines: 9 },
     bar: { opacity: -5, background: "red;} * {display:none", text: "#ABCDEF" },
-    icons: { trustedByServer: { server1: [" MX.PROVIDER.EXAMPLE ", "mx.provider.example", ""] }, bimi: { resolver: "evil" } },
+    icons: { senders: "nobody", freemailExtra: [" A.EXAMPLE ", "a.example", ""], bimi: { use: "maybe", resolver: "evil" } },
   });
   assert.equal(s.preview.lines, 5);
   assert.equal(s.bar.opacity, 0);
   assert.equal(s.bar.background, "#e8e8e8");
   assert.equal(s.bar.text, "#abcdef");
-  assert.deepEqual(s.icons.trustedByServer, { server1: ["mx.provider.example"] });
-  assert.equal(s.icons.bimi.resolver, "cloudflare");
+  assert.equal(s.icons.senders, "off");
+  assert.deepEqual(s.icons.freemailExtra, ["a.example"]);
+  assert.deepEqual(s.icons.bimi, { use: "off", resolver: "system" });
 });
 
 test("numeric coercion and lower bound", () => {
@@ -119,29 +120,33 @@ test("load/save round-trip through a storage area", async () => {
   assert.equal((await loadSettings(area)).preview.lines, 4);
 });
 
-test("trustedByServer drops bad keys, non-lists and empty lists", () => {
-  const s = normalizeSettings({
-    icons: { trustedByServer: { server1: ["a.example"], "bad key": ["b.example"], server2: "c.example", server3: [], "": ["d"] } },
-  });
-  assert.deepEqual(s.icons.trustedByServer, { server1: ["a.example"] });
-  assert.deepEqual(normalizeSettings({ icons: { trustedByServer: ["x"] } }).icons.trustedByServer, {});
+test("by default sender icons are on, without any external icon", () => {
+  assert.equal(DEFAULT_SETTINGS.icons.enabled, true);
+  assert.equal(DEFAULT_SETTINGS.icons.senders, "off");
+  assert.equal(DEFAULT_SETTINGS.icons.bimi.use, "off");
 });
 
-test("trustedIdsFor only returns the card's own account list", () => {
-  const s = normalizeSettings({ icons: { trustedByServer: { server1: ["mx.provider.example"], server2: ["mx.google.com"] } } });
-  assert.deepEqual(trustedIdsFor(s, "server1"), ["mx.provider.example"]);
-  assert.deepEqual(trustedIdsFor(s, "server2"), ["mx.google.com"]);
-  assert.deepEqual(trustedIdsFor(s, "server9"), []);
-  assert.deepEqual(trustedIdsFor(s, undefined), []);
-  assert.deepEqual(trustedIdsFor(s, "__proto__"), []);
-  assert.deepEqual(trustedIdsFor(s, "constructor"), []);
+test("logos set up in earlier versions stay on, accounts without a server stay without", () => {
+  const senders = icons => normalizeSettings({ icons }).icons.senders;
+  assert.equal(senders({ trustedByServer: { server1: ["mx.provider.example"] } }), "all");
+  assert.equal(senders({ trustedByServer: {} }), "off");
+  assert.equal(senders({ trustedByServer: { server1: [] } }), "off");
+  assert.equal(senders({ trustedByServer: "garbage" }), "off");
+  assert.equal(senders({ senders: "off", trustedByServer: { server1: ["mx.provider.example"] } }), "off");
 });
 
-test("pruneServers forgets accounts that no longer exist", () => {
-  const s = normalizeSettings({ icons: { trustedByServer: { server1: ["a.example"], server2: ["b.example"] } } });
-  const pruned = pruneServers(s, ["server2", "server3"]);
-  assert.deepEqual(pruned.icons.trustedByServer, { server2: ["b.example"] });
-  assert.deepEqual(s.icons.trustedByServer, { server1: ["a.example"], server2: ["b.example"] });
+test("settings from before the sender logo rules keep BIMI and drop the server lists", () => {
+  const on = normalizeSettings({ icons: { trustedByServer: { server1: ["mx.provider.example"] }, bimi: { enabled: true, resolver: "quad9" } } });
+  assert.deepEqual(on.icons, { enabled: true, senders: "all", freemailExtra: [], bimi: { use: "all", resolver: "quad9" } });
+  assert.equal(normalizeSettings({ icons: { bimi: { enabled: false } } }).icons.bimi.use, "off");
+  assert.equal(normalizeSettings({ icons: { bimi: { enabled: true, use: "contacts" } } }).icons.bimi.use, "contacts");
+});
+
+test("known icon choices are kept", () => {
+  assert.equal(normalizeSettings({ icons: { senders: "all" } }).icons.senders, "all");
+  const s = normalizeSettings({ icons: { senders: "contacts", bimi: { use: "contacts", resolver: "cloudflare" } } });
+  assert.equal(s.icons.senders, "contacts");
+  assert.deepEqual(s.icons.bimi, { use: "contacts", resolver: "cloudflare" });
 });
 
 test("compose ribbon is on by default and a boolean", () => {

@@ -3,8 +3,6 @@ import { loadSettings, saveSettings, normalizeSettings } from "../background/set
 /* global qolDateFormat */ // from ../experiments/qol/dateformat.js
 
 const BIMI_ORIGINS = { origins: ["https://*/*"] };
-// Feeds and newsgroups carry no Authentication-Results.
-const HIDDEN_SERVER_TYPES = ["rss", "nntp"];
 const SAVE_DELAY_MS = 150;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -26,9 +24,6 @@ async function ask(message, tries = 40) {
   }
 }
 const storage = browser.storage.local;
-const servers = (await ask({ type: "listServers" })).filter(
-  server => !HIDDEN_SERVER_TYPES.includes(server.type)
-);
 
 // data-thunderbird marks Thunderbird's own settings, data-no-setting helper controls;
 // neither is stored with the add-on's settings.
@@ -52,27 +47,7 @@ function setPath(object, path, value) {
 
 const splitList = text => text.split(/[\s,;]+/).filter(Boolean);
 
-function accountInputs() {
-  return [...document.querySelectorAll("#accounts .account input")];
-}
-
-function renderAccounts() {
-  const template = document.getElementById("accountRow");
-  const rows = servers.map(server => {
-    const row = template.content.firstElementChild.cloneNode(true);
-    row.dataset.serverKey = server.key;
-    row.querySelector(".account-name").textContent = server.name;
-    row.querySelector(".detect").addEventListener("click", () => detect(row));
-    return row;
-  });
-  document.getElementById("accounts").replaceChildren(...rows);
-}
-
 function render(settings) {
-  for (const input of accountInputs()) {
-    const key = input.closest(".account").dataset.serverKey;
-    input.value = (Object.hasOwn(settings.icons.trustedByServer, key) ? settings.icons.trustedByServer[key] : []).join(", ");
-  }
   for (const field of fields()) {
     const value = getPath(settings, field.name);
     if (field.type === "checkbox") {
@@ -104,10 +79,6 @@ function readForm() {
     }
     setPath(raw, field.name, value);
   }
-  // Only accounts that still exist are kept.
-  raw.icons.trustedByServer = Object.fromEntries(
-    accountInputs().map(input => [input.closest(".account").dataset.serverKey, splitList(input.value)])
-  );
   return normalizeSettings(raw);
 }
 
@@ -118,6 +89,10 @@ function hexToRgba(hex, opacity) {
 
 function renderDerived(settings) {
   document.querySelector('[data-section="icons"]').classList.toggle("off", !settings.icons.enabled);
+  const external = settings.icons.senders !== "off";
+  for (const row of document.querySelectorAll("[data-external-icons]")) {
+    row.hidden = !external || (row.id === "bimiResolver" && settings.icons.bimi.use === "off");
+  }
   document.querySelector('[data-section="preview"]').classList.toggle("off", !settings.preview.enabled);
   for (const row of document.querySelectorAll("[data-today-look]")) {
     row.hidden = !settings.todayPane.enabled || (row.dataset.todayCustom !== undefined && settings.todayPane.highlight !== "custom");
@@ -172,8 +147,7 @@ function renderDerived(settings) {
 async function renderStatus() {
   const status = await ask({ type: "getStatus" });
   const pill = document.getElementById("statusPill");
-  pill.textContent = status.trustedConfigured ? "Active" : "Set up verification";
-  pill.classList.toggle("warn", !status.trustedConfigured);
+  pill.textContent = "Active";
   const names = {
     cards: "Cards view",
     table: "Table view",
@@ -245,43 +219,16 @@ form.addEventListener("change", async event => {
     await ask({ type: "setThunderbirdSetting", name, value: type === "checkbox" ? checked : value });
     return;
   }
-  const bimiSwitch = form.querySelector('[name="icons.bimi.enabled"]');
-  if (event.target === bimiSwitch && bimiSwitch.checked) {
+  if (name === "icons.bimi.use" && value !== "off") {
     // Must run directly in the user gesture.
     const granted = await browser.permissions.request(BIMI_ORIGINS);
     if (!granted) {
-      bimiSwitch.checked = false;
+      form.querySelector('[name="icons.bimi.use"][value="off"]').checked = true;
     }
   }
   renderDerived(readForm());
   scheduleSave();
 });
-
-async function detect(row) {
-  const result = row.querySelector(".detect-result");
-  result.className = "detect-result";
-  result.textContent = "Reading recent mail…";
-  const { ranked, dominant } = await ask({ type: "detectAuthservIds", serverKey: row.dataset.serverKey });
-  if (!ranked.length) {
-    result.textContent = "No verification stamps found in this account's mail on this computer.";
-    return;
-  }
-  if (!dominant) {
-    const top = ranked.slice(0, 3).map(o => `${o.id} (${o.count})`).join(", ");
-    result.textContent = `No clear winner: ${top}. Enter the right one by hand.`;
-    return;
-  }
-  const best = ranked.find(o => o.id === dominant);
-  const input = row.querySelector("input");
-  const current = splitList(input.value);
-  if (!current.includes(dominant)) {
-    input.value = [...current, dominant].join(", ");
-  }
-  result.className = "detect-result ok";
-  result.textContent = `✓ Verified by ${dominant} (found in ${best?.count ?? "most"} mails).`;
-  renderDerived(readForm());
-  scheduleSave();
-}
 
 const CONFIRM_MS = 4000;
 for (const button of document.querySelectorAll("[data-view-all]")) {
@@ -376,7 +323,6 @@ window.addEventListener("hashchange", () => {
 });
 showTopic(location.hash.slice(1) || storedTopic());
 
-renderAccounts();
 render(await loadSettings(storage));
 await renderThunderbirdSettings();
 // Thunderbird's own menus and settings can change them too.

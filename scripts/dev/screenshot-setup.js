@@ -1,8 +1,7 @@
 // Fills the screenshot profile with made-up demo data (run via marionette.mjs): an account
 // "Demo" with an inbox of mails from today back to last week, grouped by date, two
 // calendars with events around today, and the Today Pane shown. Dates follow the clock.
-// Every mail carries a passed check from the demo provider, which the account trusts:
-// senders of real organisations get their icon, the made-up ones keep their initials.
+// Senders of real organisations get their icon, the made-up ones keep their initials.
 const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
 const { cal } = ChromeUtils.importESModule("resource:///modules/calendar/calUtils.sys.mjs");
 const { CalEvent } = ChromeUtils.importESModule("resource:///modules/CalEvent.sys.mjs");
@@ -188,16 +187,16 @@ if (!win.TodayPane.isVisible) {
 }
 win.TodayPane.setDay(cal.dtz.now());
 
-// Trust the demo provider for the demo account, as the options page would store it.
+// The screenshots show logos, which are off by default.
 const host = WebExtensionPolicy.getByID("officebird@directinsane.github.io").mozExtensionHostname;
 const options = win.gTabmail.openTab("contentTab", { url: `moz-extension://${host}/options/options.html#icons` });
-let field = null;
-for (let i = 0; i < 100 && !field; i++) {
+let radio = null;
+for (let i = 0; i < 100 && !radio; i++) {
   await wait(100);
-  field = options.browser.contentDocument?.querySelector(`.account[data-server-key="${account.incomingServer.key}"] input`);
+  radio = options.browser.contentDocument?.querySelector('[name="icons.senders"][value="all"]');
 }
-field.value = AUTHSERV;
-field.dispatchEvent(new options.browser.contentWindow.Event("input", { bubbles: true }));
+await wait(1500);
+radio.click();
 await wait(1500);
 win.gTabmail.closeTab(options);
 

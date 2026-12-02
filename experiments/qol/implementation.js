@@ -1,4 +1,5 @@
-// Privileged code: works only with Thunderbird's UI and local message data, never the network.
+// Privileged code: works only with Thunderbird's UI and local message data; the only network
+// access is lookupTxt(), a DNS query.
 "use strict";
 
 var { ExtensionCommon } = ChromeUtils.importESModule("resource://gre/modules/ExtensionCommon.sys.mjs");
@@ -23,8 +24,6 @@ const PREVIEW_RETRY_MS = [5000, 30000];
 const PREVIEW_MAX_TRIES = PREVIEW_RETRY_MS.length + 1;
 const MAX_PARALLEL_PARSES = 2;
 const PREVIEW_MAX_CHARS = 600;
-// Provider detection reads each message from disk on the main thread.
-const MAX_SCAN_PER_FOLDER = 200;
 // Icons the background may hand over; anything else is dropped.
 const ICON_DATA_URL = /^data:image\/(png|x-icon|vnd\.microsoft\.icon|svg\+xml|gif|jpeg|webp);base64,/;
 // Line height factors match .qol-preview in styles.mjs; the gap is the flex
@@ -51,6 +50,17 @@ const MESSENGER_URL = "chrome://messenger/content/messenger.xhtml";
 
 function log(...args) {
   console.warn("[qol]", ...args);
+}
+
+// TXT records over the system's DNS, each joined to one string; also empty when the lookup failed.
+async function lookupTxt(name) {
+  if (Services.io.offline || !/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/i.test(name)) {
+    return [];
+  }
+  const { DNS } = ChromeUtils.importESModule("resource:///modules/DNS.sys.mjs");
+  // The final dot keeps the system from trying its search domains.
+  const records = await DNS.txt(`${name}.`);
+  return records.map(record => record.strings.join(""));
 }
 
 class CappedMap extends Map {
@@ -1390,8 +1400,6 @@ class QolState {
       email: (sender?.email || "").toLowerCase(),
       displayName: sender?.name || "",
       authResults,
-      // Trust is per account: only this account's provider vouches for it.
-      serverKey: hdr.folder.server.key,
       generation: this.generation,
     };
   }
@@ -1482,56 +1490,6 @@ class QolState {
         }
       }
     }
-  }
-
-  // Provider detection
-
-  listServers() {
-    return MailServices.accounts.accounts
-      .map(account => account.incomingServer)
-      .filter(Boolean)
-      .map(server => ({ key: server.key, name: server.prettyName, type: server.type }));
-  }
-
-  sampleAuthResults(perFolder, serverKey) {
-    const folders = new Map();
-    for (const server of MailServices.accounts.allServers) {
-      const inbox = server.rootFolder?.getFolderWithFlags(Ci.nsMsgFolderFlags.Inbox);
-      if (inbox) {
-        folders.set(inbox.URI, inbox);
-      }
-    }
-    for (const win of this.windows.keys()) {
-      if (win.gFolder) {
-        folders.set(win.gFolder.URI, win.gFolder);
-      }
-    }
-    const samples = {};
-    for (const folder of folders.values()) {
-      const key = folder.server.key;
-      if (serverKey && key !== serverKey) {
-        continue;
-      }
-      const list = (samples[key] ??= []);
-      let taken = 0;
-      let scanned = 0;
-      try {
-        for (const hdr of folder.msgDatabase.reverseEnumerateMessages()) {
-          if (taken >= perFolder || scanned >= MAX_SCAN_PER_FOLDER) {
-            break;
-          }
-          scanned++;
-          const value = readAuthResults(hdr);
-          if (value) {
-            list.push(value);
-            taken++;
-          }
-        }
-      } catch (e) {
-        log("sampling failed for", folder.URI, e);
-      }
-    }
-    return samples;
   }
 
   // Preview lines
@@ -1737,8 +1695,7 @@ var qol = class extends ExtensionCommon.ExtensionAPI {
         getThunderbirdSettings: async () => state.getThunderbirdSettings(),
         setThunderbirdSetting: async (name, value) => state.setThunderbirdSetting(name, value),
         applyViewToAllFolders: async mode => state.applyViewToAllFolders(mode === "threaded" ? "threaded" : "grouped"),
-        listServers: async () => state.listServers(),
-        sampleAuthResults: async (perFolder, serverKey) => state.sampleAuthResults(perFolder, serverKey),
+        lookupTxt: async name => lookupTxt(name),
         showUpdateNotice: async version => state.showUpdateNotice(version),
         onCardsRendered: new ExtensionCommon.EventManager({
           context,

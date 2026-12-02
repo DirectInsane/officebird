@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { domainOf, orgDomain, isAligned } from "../background/domain.js";
+import { domainOf, orgDomain } from "../background/domain.js";
 
 test("domainOf normalizes case, trailing dot and IDN", () => {
   assert.equal(domainOf("A@Mail.Example.COM."), "mail.example.com");
@@ -18,15 +18,6 @@ test("orgDomain strips subdomains, honoring two-part suffixes", () => {
   assert.equal(orgDomain("mail.news.example.co.uk"), "example.co.uk");
   assert.equal(orgDomain("a.b.example.com"), "example.com");
   assert.equal(orgDomain("example.com"), "example.com");
-});
-
-test("isAligned: equal, parent or child domain only", () => {
-  assert.equal(isAligned("mail.example.com", "example.com"), true);
-  assert.equal(isAligned("example.com", "mail.example.com"), true);
-  assert.equal(isAligned("example.net", "example.com"), false);
-  assert.equal(isAligned("evil.com.sg", "bank.com.sg"), false);
-  assert.equal(isAligned("notexample.com", "example.com"), false);
-  assert.equal(isAligned("", "example.com"), false);
 });
 
 test("orgDomain recognizes ccTLD second-level suffixes not in the list", () => {
