@@ -3,3 +3,9 @@ dist/
 node_modules/
 .dev-profile*/
 .dev-schema-*
+
+# Claude Code
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+docs/superpowers/
