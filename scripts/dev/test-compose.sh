@@ -2,17 +2,42 @@
 # Runs compose-tests.js against a separate test Thunderbird (.dev-profile-ribbon, port
 # 2831), restarting it when an experiment schema changed (Thunderbird keeps the old
 # schema until restart). Prints the suite's JSON; exits 1 when a test failed.
+# Runs on macOS and on Windows (Git Bash).
 set -e
 cd "$(dirname "$0")/../.."
 export MARIONETTE_PORT=2831
 PROFILE="$PWD/.dev-profile-ribbon"
 STAMP=".dev-schema-$MARIONETTE_PORT"
-THUNDERBIRD=/Applications/Thunderbird.app/Contents/MacOS/thunderbird
+case "$(uname -s)" in
+  Darwin) DEFAULT_THUNDERBIRD=/Applications/Thunderbird.app/Contents/MacOS/thunderbird ;;
+  MINGW*|MSYS*|CYGWIN*) DEFAULT_THUNDERBIRD="/c/Program Files/Mozilla Thunderbird/thunderbird.exe" ;;
+  *) DEFAULT_THUNDERBIRD=thunderbird ;;
+esac
+THUNDERBIRD="${THUNDERBIRD:-$DEFAULT_THUNDERBIRD}"
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s\n' "$1"; fi
+}
+sha1() {
+  if command -v shasum >/dev/null 2>&1; then shasum; else sha1sum; fi
+}
 
-port_open() { nc -z 127.0.0.1 "$MARIONETTE_PORT" 2>/dev/null; }
+port_open() {
+  if command -v nc >/dev/null 2>&1; then
+    nc -z 127.0.0.1 "$MARIONETTE_PORT" 2>/dev/null
+  else
+    node -e '
+      const socket = require("net").connect(Number(process.argv[1]), "127.0.0.1");
+      socket.setTimeout(1000, () => process.exit(1));
+      socket.on("connect", () => { socket.destroy(); process.exit(0); });
+      socket.on("error", () => process.exit(1));
+    ' "$MARIONETTE_PORT"
+  fi
+}
 
 start_thunderbird() {
-  "$THUNDERBIRD" -profile "$PROFILE" -no-remote -marionette -remote-allow-system-access >/dev/null 2>&1 &
+  # Thunderbird 161 reads only MOZ_REMOTE_ALLOW_SYSTEM_ACCESS for Marionette chrome access;
+  # older versions read the flag. Both are passed, on every platform.
+  MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 "$THUNDERBIRD" -profile "$(native_path "$PROFILE")" -no-remote -marionette -remote-allow-system-access >/dev/null 2>&1 &
   for i in $(seq 1 60); do port_open && return 0; sleep 1; done
   echo "Thunderbird did not open port $MARIONETTE_PORT" >&2
   exit 1
@@ -33,9 +58,9 @@ fi
 scripts/build.sh
 port_open || start_thunderbird
 node scripts/dev/marionette.mjs scripts/dev/compose-setup.js >/dev/null
-node scripts/dev/marionette.mjs --install-xpi "$PWD/dist/officebird.xpi" >/dev/null
+node scripts/dev/marionette.mjs --install-xpi "$(native_path "$PWD/dist/officebird.xpi")" >/dev/null
 
-SCHEMA_HASH=$(cat experiments/*/schema.json | shasum | cut -d' ' -f1)
+SCHEMA_HASH=$(cat experiments/*/schema.json | sha1 | cut -d' ' -f1)
 if [ "$(cat "$STAMP" 2>/dev/null)" != "$SCHEMA_HASH" ]; then
   echo "schema changed: restarting the test Thunderbird"
   stop_thunderbird
