@@ -7,6 +7,9 @@ var { NetUtil } = ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys
 
 const COMPOSE_URL = "chrome://messenger/content/messengercompose/messengercompose.xhtml";
 const SHEET_PATH = "experiments/compose/ribbon.css";
+// Agent sheet for the editor document: hides Thunderbird's red lines on borderless tables.
+const GRIDLINES_SHEET_PATH = "experiments/compose/gridlines.css";
+const GRIDLINES_ID = "gridlines";
 // Must match ribbon.css, which hides Thunderbird's own bars only while it is set.
 const ATTACHED_ATTR = "data-qol-ribbon";
 // Classic scripts in load order, each with the one global it defines.
@@ -168,6 +171,7 @@ class RibbonManager {
     this.features = { composeRibbon: true };
     this.listenerId = `${extension.id}-compose`;
     this.sheetURL = extension.rootURI.resolve(SHEET_PATH);
+    this.gridlinesURL = extension.rootURI.resolve(GRIDLINES_SHEET_PATH);
     this.windows = new Map();
     this.listeners = new Set();
     this.defaultListeners = new Set();
@@ -273,6 +277,7 @@ class RibbonManager {
     if (win.qolCompose) {
       // The editor got ready anew, perhaps with a new document.
       win.qolCompose.sync?.bind();
+      this.applyGridlines(win);
       return;
     }
     if (!win.composeEditorReady) {
@@ -357,6 +362,7 @@ class RibbonManager {
         definition: qolRibbonDefinition.DEFINITION,
         engine: controller.engine,
         formatting: qolFormatting,
+        onGridlines: () => this.toggleGridlines(),
       });
       controller.sync = createStateSync(win, controller, qolRibbonDefinition.DEFINITION);
       doc.documentElement.setAttribute(ATTACHED_ATTR, "true");
@@ -364,6 +370,7 @@ class RibbonManager {
       log("attach failed", e);
       this.detach(win);
     }
+    this.applyGridlines(win);
   }
 
   detach(win) {
@@ -398,6 +405,11 @@ class RibbonManager {
       log("view cleanup failed", e);
     }
     controller.root?.remove();
+    try {
+      this.setGridlinesSheet(win, false);
+    } catch (e) {
+      log("gridlines cleanup failed", e);
+    }
     try {
       win.windowUtils.removeSheetUsingURIString(this.sheetURL, win.windowUtils.AUTHOR_SHEET);
     } catch (e) {
@@ -445,6 +457,60 @@ class RibbonManager {
     this.reportState(state);
   }
 
+  toggleGridlines() {
+    this.changeState({ gridlines: this.config?.state?.gridlines !== true });
+  }
+
+  // Pressed shows Thunderbird's red lines; not pressed loads gridlines.css. Never throws.
+  applyGridlines(win) {
+    try {
+      if (!win.qolCompose) {
+        return;
+      }
+      const show = this.config?.state?.gridlines === true;
+      win.qolCompose.view?.setPressed(GRIDLINES_ID, show);
+      this.setGridlinesSheet(win, !show);
+    } catch (e) {
+      log("gridlines not applied", e);
+    }
+  }
+
+  // Per editor document: a new document has no sheet. Loading a sheet twice throws, so
+  // it is removed first; the windows entry skips work when nothing changed.
+  setGridlinesSheet(win, on) {
+    let doc = null;
+    try {
+      doc = win.GetCurrentEditor()?.document ?? null;
+    } catch (e) {
+      // No editor yet.
+    }
+    const utils = doc?.defaultView?.windowUtils;
+    if (!utils) {
+      return;
+    }
+    const entry = this.windows.get(win);
+    if (entry?.gridlines?.doc === doc && entry.gridlines.on === on) {
+      return;
+    }
+    try {
+      utils.removeSheetUsingURIString(this.gridlinesURL, utils.AGENT_SHEET);
+    } catch (e) {
+      // Not loaded.
+    }
+    let loaded = false;
+    if (on) {
+      try {
+        utils.loadSheetUsingURIString(this.gridlinesURL, utils.AGENT_SHEET);
+        loaded = true;
+      } catch (e) {
+        log("gridlines sheet not loaded", e);
+      }
+    }
+    if (entry) {
+      entry.gridlines = { doc, on: loaded };
+    }
+  }
+
   shareState() {
     const state = this.config?.state;
     if (!state) {
@@ -456,6 +522,7 @@ class RibbonManager {
       } catch (e) {
         log("state update failed", e);
       }
+      this.applyGridlines(win);
     }
   }
 

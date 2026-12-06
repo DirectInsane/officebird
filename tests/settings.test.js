@@ -172,7 +172,7 @@ test("the settings know the same style sets as the compose ribbon", () => {
 
 test("compose state falls back to defaults and is validated", () => {
   assert.deepEqual(normalizeComposeState(undefined), {
-    collapsed: false, recentFonts: [], lastColors: { text: "#c00000", highlight: "#ffff00" },
+    collapsed: false, gridlines: false, recentFonts: [], lastColors: { text: "#c00000", highlight: "#ffff00" },
   });
   const s = normalizeComposeState({
     collapsed: "yes",
@@ -183,6 +183,19 @@ test("compose state falls back to defaults and is validated", () => {
   assert.deepEqual(s.recentFonts, ["Arial", "Georgia", "A", "B", "C"]);
   assert.deepEqual(s.lastColors, { text: "#00ff00", highlight: "#ffff00" });
   assert.equal(normalizeComposeState({ recentFonts: ["x".repeat(101)] }).recentFonts.length, 0);
+});
+
+test("the gridlines state is off by default and a boolean", () => {
+  assert.equal(normalizeComposeState({}).gridlines, false);
+  assert.equal(normalizeComposeState({ gridlines: true }).gridlines, true);
+  for (const off of [false, null, 0]) {
+    assert.equal(normalizeComposeState({ gridlines: off }).gridlines, false, String(off));
+  }
+  // Same bool() as collapsed.
+  assert.equal(normalizeComposeState({ gridlines: "yes" }).gridlines, true);
+  for (const raw of ["x", [true]]) {
+    assert.equal(normalizeComposeState(raw).gridlines, false, JSON.stringify(raw));
+  }
 });
 
 test("search is on and searches the current folder by default", () => {

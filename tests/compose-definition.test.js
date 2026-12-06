@@ -45,7 +45,7 @@ test("every icon is a Thunderbird skin URL", () => {
 
 test("tabs and groups have the intended layout", () => {
   assert.deepEqual([...DEFINITION.tabs[0].groups.map(g => g.id)], ["clipboard", "basic", "include", "check"]);
-  assert.deepEqual([...DEFINITION.tabs[1].groups.map(g => g.id)], ["clipboard", "font", "paragraph", "styles", "styleset"]);
+  assert.deepEqual([...DEFINITION.tabs[1].groups.map(g => g.id)], ["clipboard", "font", "paragraph", "styles", "styleset", "show"]);
   assert.deepEqual(ids("message", "clipboard"), ["paste", "cut", "copy", "painter"]);
   assert.deepEqual(ids("message", "basic"),
     ["font", "size", "size-up", "size-down", "bold", "italic", "underline", "strike", "highlight", "color", "clear"]);
@@ -59,6 +59,13 @@ test("tabs and groups have the intended layout", () => {
     ["bullets", "numbers", "outdent", "indent", "align-left", "align-center", "align-right", "align-justify"]);
   assert.deepEqual(ids("format", "styles"), ["styles"]);
   assert.deepEqual(ids("format", "styleset"), ["styleset"]);
+  assert.deepEqual(ids("format", "show"), ["gridlines"]);
+});
+
+test("Gridlines is a large toggle that runs the gridlines action", () => {
+  const gridlines = byId("gridlines");
+  assert.deepEqual([gridlines.kind, gridlines.size, gridlines.action, gridlines.formatting, gridlines.shortcut, gridlines.label],
+    ["toggle", "large", "gridlines", true, undefined, "gridlines"]);
 });
 
 test("Thunderbird commands and popups", () => {
@@ -111,7 +118,7 @@ test("icons, glyphs and shortcuts", () => {
   assert.deepEqual(
     Object.fromEntries(["qa-send", "qa-save", "qa-attach", "paste", "cut", "copy", "painter", "size-up", "size-down",
       "bold", "italic", "underline", "highlight", "clear", "bullets", "numbers", "outdent", "indent",
-      "align-left", "align-center", "align-right", "align-justify", "spelling", "security", "styleset"]
+      "align-left", "align-center", "align-right", "align-justify", "spelling", "security", "styleset", "gridlines"]
       .map(id => [id, icon(id)])),
     {
       "qa-send": "send.svg", "qa-save": "save.svg", "qa-attach": "attach.svg", paste: "paste.svg", cut: "cut.svg",
@@ -121,6 +128,7 @@ test("icons, glyphs and shortcuts", () => {
       numbers: "number-list.svg", outdent: "outdent.svg", indent: "indent.svg", "align-left": "left-align.svg",
       "align-center": "center-align.svg", "align-right": "right-align.svg", "align-justify": "justify.svg",
       spelling: "spelling.svg", security: "new/compact/lock.svg", styleset: "paragraph.svg",
+      gridlines: "table.svg",
     });
   assert.equal(byId("qa-send").menu[0].icon, "chrome://messenger/skin/icons/new/compact/clock.svg");
   assert.equal(byId("attach").icon, byId("qa-attach").icon);
@@ -168,6 +176,10 @@ test("labels exist for controls, tooltips, groups, tabs and gallery entries", ()
   }
   assert.equal(L.label("de", "hint.plainText"), "Nicht verfügbar in Nur-Text-Nachrichten");
   assert.equal(L.label("en", "hint.plainText"), "Not available in plain-text mail");
+  assert.equal(L.label("en", "group.show"), "Show");
+  assert.equal(L.label("de", "group.show"), "Anzeigen");
+  assert.equal(L.label("en", "gridlines"), "Gridlines");
+  assert.equal(L.label("de", "gridlines"), "Rasterlinien");
 });
 
 test("validate reports bad ops, sizes and duplicate ids", () => {

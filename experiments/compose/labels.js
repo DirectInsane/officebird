@@ -29,6 +29,7 @@ var qolComposeLabels = (() => {
     "group.paragraph": "Absatz",
     "group.styles": "Formatvorlagen",
     "group.styleset": "Formatvorlagensatz",
+    "group.show": "Anzeigen",
 
     "qa-send": "Senden",
     "qa-send.tip": "Nachricht senden",
@@ -87,6 +88,8 @@ var qolComposeLabels = (() => {
     "styles.tip": "Formatvorlage auf den Absatz anwenden",
     "styleset": "Formatvorlagensatz",
     "styleset.tip": "Schrift und Abstände der Formatvorlagen ändern",
+    "gridlines": "Rasterlinien",
+    "gridlines.tip": "Rot gepunktete Linien um Tabellen und Zellen ohne Rahmen zeigen. Nur beim Schreiben sichtbar, nie in der gesendeten Nachricht",
 
     "style.normal": "Standard",
     "style.heading1": "Überschrift 1",
@@ -125,6 +128,7 @@ var qolComposeLabels = (() => {
     "group.paragraph": "Paragraph",
     "group.styles": "Styles",
     "group.styleset": "Style set",
+    "group.show": "Show",
 
     "qa-send": "Send",
     "qa-send.tip": "Send the message",
@@ -183,6 +187,8 @@ var qolComposeLabels = (() => {
     "styles.tip": "Apply a style to the paragraph",
     "styleset": "Style set",
     "styleset.tip": "Change the fonts and spacing of the styles",
+    "gridlines": "Gridlines",
+    "gridlines.tip": "Show red dotted lines around tables and cells without a border. Only visible while you write, never in the sent mail",
 
     "style.normal": "Normal",
     "style.heading1": "Heading 1",

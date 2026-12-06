@@ -80,6 +80,7 @@ The settings also show or hide the pane, the week numbers and the number of days
 | **Ribbon** | Send, Save and Attach always in reach; fonts, sizes, colors, lists, alignment and paragraph styles in two tabs. Hovering an option previews it in your mail. The ribbon collapses to a single row. |
 | **Style sets** | Four looks for your own text: Default, Modern, Classic and Compact. Quoted replies, forwards and signatures stay untouched. Pick one as the default for new mail. |
 | **Format painter** | Copies formatting from one place to another: click to paint once, double-click to keep painting. Ctrl+Shift+C copies, and on macOS Ctrl+Shift+V pastes. |
+| **Gridlines** | Thunderbird draws red dotted lines around tables without a border while you write. Officebird hides them; Format › Show › Gridlines brings them back. Your mail never changes. |
 
 Every feature, the ribbon included, can be switched off in the settings.
 

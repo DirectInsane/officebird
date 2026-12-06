@@ -15,7 +15,7 @@ var qolComposeCommands = (() => {
     return [...definition.quickAccess, ...definition.tabs.flatMap(t => t.groups.flatMap(g => g.controls))];
   }
 
-  function create(win, { view, definition, engine = null, formatting = null }) {
+  function create(win, { view, definition, engine = null, formatting = null, onGridlines = null }) {
     const doc = win.document;
     // Thunderbird's globals (goDoCommand) are hidden behind Xrays from this sandbox.
     const page = win.wrappedJSObject || win;
@@ -236,6 +236,8 @@ var qolComposeCommands = (() => {
         stepSize(c.action === "sizeUp" ? formatting?.nextSize : formatting?.previousSize);
       } else if (c.action === "painter") {
         painter(extra.double);
+      } else if (c.action === "gridlines") {
+        onGridlines?.();
       }
       // The pickers are the view's and call pick.
     }

@@ -127,6 +127,19 @@ test("a state change the storage refuses does not reject", async () => {
   assert.equal(update[1].state.collapsed, true);
 });
 
+test("the gridlines state starts off, is stored and goes back to the ribbon", async () => {
+  const { api, calls } = stubs();
+  api.qolCompose = workingCompose(calls);
+  await loadBackground(api);
+  assert.equal(calls.find(([n]) => n === "qolCompose.init")[1].state.gridlines, false);
+  const [onStateChanged] = api.qolCompose.onStateChanged.listeners;
+  await onStateChanged({ gridlines: true });
+  const stored = calls.findLast(([n, items]) => n === "storage.set" && items && "composeState" in items);
+  assert.equal(stored[1].composeState.gridlines, true);
+  await api.storage.onChanged.listeners[0]({ settings: { newValue: {} } }, "local");
+  assert.equal(calls.findLast(([n]) => n === "qolCompose.updateConfig")[1].state.gridlines, true);
+});
+
 test("the ribbon gets the style set new mails start with", async () => {
   const { api, calls } = stubs();
   api.qolCompose = workingCompose(calls);

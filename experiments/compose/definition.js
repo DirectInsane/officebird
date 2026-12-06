@@ -12,7 +12,7 @@ var qolRibbonDefinition = (() => {
     "clearFormatting", "bulletList", "numberList", "indent", "outdent",
     "align", "style", "styleSet",
   ];
-  const ACTIONS = ["painter", "sizeUp", "sizeDown"];
+  const ACTIONS = ["painter", "sizeUp", "sizeDown", "gridlines"];
   // Accel is Cmd on macOS and Ctrl elsewhere; Ctrl is Control on every platform.
   const MODIFIERS = ["Accel", "Ctrl", "Alt", "Shift"];
 
@@ -166,6 +166,7 @@ var qolRibbonDefinition = (() => {
             label: "group.styleset",
             controls: [ctl("styleset", "styleSet", "large", { icon: icon("paragraph.svg") })],
           },
+          { id: "show", label: "group.show", controls: [ctl("gridlines", "toggle", "large", { icon: icon("table.svg"), action: "gridlines" })] },
         ],
       },
     ],

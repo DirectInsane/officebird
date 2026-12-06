@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const COMPOSE_STATE_KEY = "composeState";
 export const DEFAULT_COMPOSE_STATE = Object.freeze({
   collapsed: false,
+  gridlines: false,
   recentFonts: Object.freeze([]),
   lastColors: Object.freeze({ text: "#c00000", highlight: "#ffff00" }),
 });
@@ -169,6 +170,7 @@ export function normalizeComposeState(raw) {
   const colors = obj(r.lastColors);
   return {
     collapsed: bool(r.collapsed, d.collapsed),
+    gridlines: bool(r.gridlines, d.gridlines),
     recentFonts: fontNames(r.recentFonts),
     lastColors: {
       text: color(colors.text, d.lastColors.text),

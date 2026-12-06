@@ -1,0 +1,18 @@
+/* Loaded by implementation.js as an agent sheet into the compose editor only while the
+   Gridlines toggle is off. It hides the red dotted lines that Thunderbird's
+   chrome://messenger/skin/shared/editorContent.css draws on tables and cells without a
+   border. The mail and the sent HTML never change. The :root prefix and :not() outrank
+   Thunderbird's selectors, so the load order does not matter. Never mark these important:
+   an important agent rule would hide the mail's own borders. Tables with border="1",
+   rules or frame are left alone: html.css draws their borders. */
+:root table:is([border="0"], :not([border])):not([rules], [frame]),
+:root table:is([border="0"], :not([border])):not([rules], [frame]) > tr > :is(td, th),
+:root table:is([border="0"], :not([border])):not([rules], [frame]) > :is(thead, tbody, tfoot) > tr > :is(td, th) {
+  border: none;
+}
+
+/* html.css gives these cells the table's bordercolor; a border-style the mail sets keeps it. */
+:root table[bordercolor]:is([border="0"], :not([border])):not([rules], [frame]) > tr > :is(td, th),
+:root table[bordercolor]:is([border="0"], :not([border])):not([rules], [frame]) > :is(thead, tbody, tfoot) > tr > :is(td, th) {
+  border-color: inherit;
+}

@@ -171,7 +171,7 @@ async function waitForState(check, ms = 3000) {
 }
 
 // Must match the compose state defaults in background/settings.js.
-const DEFAULT_COMPOSE_STATE = { collapsed: false, recentFonts: [], lastColors: { text: "#c00000", highlight: "#ffff00" } };
+const DEFAULT_COMPOSE_STATE = { collapsed: false, gridlines: false, recentFonts: [], lastColors: { text: "#c00000", highlight: "#ffff00" } };
 
 // Restarts the add-on: the background and the experiment each keep a copy of the state.
 async function resetComposeState() {
@@ -184,6 +184,48 @@ async function resetComposeState() {
   const win = await openCompose({ html: "<p>x</p>" });
   closeCompose(win);
   assertEqual(await lastReportedState(), DEFAULT_COMPOSE_STATE);
+}
+
+// One table per case of gridlines.css; inserted after the load, because Thunderbird
+// rewrites some markup when it loads a mail.
+const GRID_TABLES = `
+<table id="g-plain"><tr><td id="g-plain-cell">plain</td><td id="g-empty-cell"></td></tr></table>
+<table id="g-zero" border="0"><tr><td id="g-zero-cell">zero</td></tr></table>
+<table><tr><td><table><tr><td id="g-inner-cell">inner</td></tr></table></td></tr></table>
+<table><tr><td id="g-author-cell" style="border: 2px solid rgb(0, 0, 255)">author</td></tr></table>
+<table border="1"><tr><td id="g-bordered-cell">bordered</td></tr></table>
+<table rules="all"><tr><td id="g-ruled-cell">ruled</td></tr></table>
+<table bordercolor="#0000ff"><tr><td id="g-colored-cell" style="border-style: solid">colored</td></tr></table>`;
+const RED_LINE = "1px dotted rgb(255, 0, 0)";
+const NO_LINE = "0px none";
+
+function insertGridTables(win) {
+  editorDocument(win).body.insertAdjacentHTML("beforeend", GRID_TABLES);
+}
+
+// The computed top border of an element in the mail: "width style [color]".
+function border(win, id, withColor = true) {
+  const node = editorDocument(win).getElementById(id);
+  assert(node, `no #${id} in the mail`);
+  const style = editorDocument(win).defaultView.getComputedStyle(node);
+  return [style.borderTopWidth, style.borderTopStyle, ...(withColor ? [style.borderTopColor] : [])].join(" ");
+}
+
+function gridlinesPressed(win) {
+  return win.qolCompose.view.control("gridlines").getAttribute("aria-pressed");
+}
+
+async function setGridlines(win, on) {
+  const v = win.qolCompose.view;
+  v.root.querySelector('[data-tab="format"][role="tab"]').click();
+  if (gridlinesPressed(win) !== String(on)) {
+    v.control("gridlines").click();
+  }
+  await waitFor(() => gridlinesPressed(win) === String(on));
+}
+
+function editorSheets(win) {
+  return (globalThis.InspectorUtils ?? win.InspectorUtils).getAllStyleSheets(editorDocument(win), false).map(s => s.href);
 }
 
 function spyCommands(win) {
@@ -2893,6 +2935,111 @@ test("a style set finds its paragraph spacing after Indent and Outdent rewrote t
   closeCompose(win);
 });
 
+test("gridlines are off by default and hide only Thunderbird's red lines", async () => {
+  const win = await openCompose({ html: "<p>Hello world</p>" });
+  insertGridTables(win);
+  assertEqual(gridlinesPressed(win), "false");
+  assertEqual((await lastReportedState()).gridlines, false);
+  for (const id of ["g-plain-cell", "g-empty-cell", "g-zero-cell", "g-inner-cell", "g-plain", "g-zero"]) {
+    assertEqual([id, border(win, id, false)], [id, NO_LINE]);
+  }
+  assertEqual(border(win, "g-author-cell"), "2px solid rgb(0, 0, 255)");
+  assertEqual(border(win, "g-bordered-cell", false), "1px inset");
+  assertEqual(border(win, "g-colored-cell"), "3px solid rgb(0, 0, 255)");
+  const ruled = border(win, "g-ruled-cell");
+  const html = editorHTML(win);
+  await setGridlines(win, true);
+  await waitForState(state => state.gridlines === true);
+  for (const id of ["g-plain-cell", "g-zero-cell", "g-inner-cell", "g-plain"]) {
+    assertEqual([id, border(win, id)], [id, RED_LINE]);
+  }
+  assertEqual(border(win, "g-author-cell"), "2px solid rgb(0, 0, 255)");
+  assertEqual(border(win, "g-bordered-cell", false), "1px inset");
+  assertEqual(border(win, "g-ruled-cell"), ruled);
+  await setGridlines(win, false);
+  await waitForState(state => state.gridlines === false);
+  for (const id of ["g-plain-cell", "g-empty-cell", "g-zero-cell", "g-inner-cell", "g-plain", "g-zero"]) {
+    assertEqual([id, border(win, id, false)], [id, NO_LINE]);
+  }
+  assertEqual(editorHTML(win), html);
+  closeCompose(win);
+});
+
+test("the gridlines state survives closing and reopening a compose window", async () => {
+  let win = await openCompose({ html: "<p>x</p>" });
+  await setGridlines(win, true);
+  await waitForState(state => state.gridlines === true);
+  closeCompose(win);
+  win = await openCompose({ html: "<p>x</p>" });
+  insertGridTables(win);
+  assertEqual(gridlinesPressed(win), "true");
+  assertEqual(border(win, "g-plain-cell"), RED_LINE);
+  await setGridlines(win, false);
+  await waitForState(state => state.gridlines === false);
+  closeCompose(win);
+  win = await openCompose({ html: "<p>x</p>" });
+  insertGridTables(win);
+  assertEqual(gridlinesPressed(win), "false");
+  assertEqual(border(win, "g-plain-cell", false), NO_LINE);
+  closeCompose(win);
+});
+
+test("gridlines toggled in one window change every open compose window", async () => {
+  const a = await openCompose({ html: "<p>A</p>" });
+  const b = await openCompose({ html: "<p>B</p>" });
+  insertGridTables(a);
+  insertGridTables(b);
+  await setGridlines(a, true);
+  await waitFor(() => gridlinesPressed(b) === "true" && border(b, "g-plain-cell") === RED_LINE);
+  await setGridlines(b, false);
+  await waitFor(() => gridlinesPressed(a) === "false" && border(a, "g-plain-cell", false) === NO_LINE);
+  await waitForState(state => state.gridlines === false);
+  closeCompose(a);
+  closeCompose(b);
+});
+
+test("gridlines keep editorContent.css and its dark body colors", async () => {
+  const PREF = "layout.css.prefers-color-scheme.content-override";
+  const saved = Services.prefs.prefHasUserValue(PREF) ? Services.prefs.getIntPref(PREF) : null;
+  const EDITOR_CONTENT = "chrome://messenger/skin/shared/editorContent.css";
+  const isGridlines = href => Boolean(href?.endsWith("/experiments/compose/gridlines.css"));
+  try {
+    Services.prefs.setIntPref(PREF, 0); // dark
+    const win = await openCompose({ html: "<p>Dark</p>" });
+    const view = editorDocument(win).defaultView;
+    await waitFor(() => view.matchMedia("(prefers-color-scheme: dark)").matches, 5000);
+    const colors = () => {
+      const style = view.getComputedStyle(editorDocument(win).body);
+      return [style.color, style.backgroundColor];
+    };
+    let sheets = editorSheets(win);
+    assert(sheets.includes(EDITOR_CONTENT), `editorContent.css loaded: ${sheets.join()}`);
+    assertEqual(sheets.filter(isGridlines).length, 1);
+    assertEqual(colors(), ["rgb(249, 249, 250)", "rgb(42, 42, 46)"]);
+    await setGridlines(win, true);
+    assertEqual(colors(), ["rgb(249, 249, 250)", "rgb(42, 42, 46)"]);
+    sheets = editorSheets(win);
+    assert(sheets.includes(EDITOR_CONTENT), `editorContent.css still loaded: ${sheets.join()}`);
+    assertEqual(sheets.filter(isGridlines).length, 0);
+    await setGridlines(win, false);
+    assertEqual(colors(), ["rgb(249, 249, 250)", "rgb(42, 42, 46)"]);
+    await waitForState(state => state.gridlines === false);
+    closeCompose(win);
+  } finally {
+    if (saved === null) {
+      Services.prefs.clearUserPref(PREF);
+    } else {
+      Services.prefs.setIntPref(PREF, saved);
+    }
+  }
+});
+
+test("the gridlines control is disabled in plain-text mail", async () => {
+  const win = await openCompose({ html: "x", plainText: true });
+  assert(win.qolCompose.view.control("gridlines").disabled, "gridlines disabled");
+  closeCompose(win);
+});
+
 // Runner
 
 for (const win of composeWindows()) {
@@ -2913,6 +3060,10 @@ for (const { name, fn } of tests) {
     // the ribbon collapsed, which later windows would inherit.
     for (const win of [...opened]) {
       win.qolCompose?.view?.setCollapsed(false);
+      // Later windows would inherit the gridlines too.
+      if (win.qolCompose?.view?.control("gridlines")?.getAttribute("aria-pressed") === "true") {
+        win.qolCompose.view.control("gridlines").click();
+      }
       closeCompose(win);
     }
     // A failed setRibbon(false) must not leave the ribbon off for later tests.
