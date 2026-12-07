@@ -61,6 +61,15 @@ test("capture → operations round trip", () => {
     "bold", "italic", "underline", "strike", "subscript", "superscript", "style"]);
   assert.equal(formatToOperations(f).find(o => o.op === "subscript").value, false);
 });
+test("a source without its own color keeps color null for the painter", () => {
+  const f = captureFormat({ fontFamily: "Arial", fontSize: "16px", color: null, backgroundColor: "rgba(0, 0, 0, 0)",
+    fontWeight: "400", fontStyle: "normal", textDecorationLine: "none", verticalAlign: "baseline" }, "P");
+  assert.equal(f.color, null);
+  assert.equal(f.highlight, null);
+  const operation = formatToOperations(f)[2];
+  assert.equal(operation.op, "color");
+  assert.equal(operation.value, null);
+});
 
 // WCAG contrast ratio between two #rrggbb colors.
 function contrast(a, b) {

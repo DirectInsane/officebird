@@ -4,7 +4,7 @@
 var qolComposeEngine = (() => {
   const ALIGN_COMMANDS = { left: "justifyLeft", center: "justifyCenter", right: "justifyRight", justify: "justifyFull" };
   const INLINE_OPS = new Set([
-    "fontFamily", "fontSize", "color", "highlight",
+    "fontFamily", "fontSize", "color", "highlight", "removeColor",
     "bold", "italic", "underline", "strike", "subscript", "superscript", "clearFormatting",
   ]);
   const KEPT_DECLARATIONS = ["text-align", "margin-left"];
@@ -33,6 +33,10 @@ var qolComposeEngine = (() => {
   // execCommand("fontSize") takes only 1-7: its <font size="7"> elements are
   // rewritten to a pt size in the same transaction.
   const MARKER_SIZE = "7";
+  // Painting "no color": foreColor with this marker splits and clears the colors in the
+  // range, then the marker itself is stripped in the same transaction.
+  const MARKER_COLOR = "#010203";
+  const MARKER_CSS = "rgb(1, 2, 3)";
   const WORD_CHAR = /[\p{L}\p{N}\p{M}_'’-]/u;
   const SHOW_TEXT = 4;
   const SHOW_ELEMENT = 1;
@@ -47,8 +51,10 @@ var qolComposeEngine = (() => {
   const TYPING_INPUTS = new Set(["insertText", "deleteContentBackward", "deleteContentForward", "deleteWordBackward", "deleteWordForward"]);
   const SELECTING_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
-  /** formatting: qolFormatting; onPaintChange: the painter started, stopped or painted. */
-  function create(win, { formatting, onPreviewEnd = null, onPaintChange = null }) {
+  /** formatting: qolFormatting; onPaintChange: the painter started, stopped or painted;
+   *  realTextColor(el): the mail's own text color at el or null; realStyleOf(el): the mail's own
+   *  colors where a display-only sheet overrides them, or null. */
+  function create(win, { formatting, onPreviewEnd = null, onPaintChange = null, realTextColor = () => null, realStyleOf = () => null }) {
     // Thunderbird's globals (GetCurrentEditor, gMsgCompose) are hidden behind Xrays.
     const page = win.wrappedJSObject || win;
     // The sandbox has no console of its own.
@@ -514,6 +520,50 @@ var qolComposeEngine = (() => {
       ed.deleteNode(wrapper);
     }
 
+    /** Moves an inline element's children in front of it and removes it; every step is an editor transaction. */
+    function unwrapInline(ed, el) {
+      const parent = el.parentNode;
+      for (const node of [...el.childNodes]) {
+        ed.deleteNode(node);
+        ed.insertNode(node, parent, indexIn(el));
+      }
+      ed.deleteNode(el);
+    }
+
+    /** Removes the explicit text color in the selection; other formatting stays. */
+    function removeColor(ed, doc, collapsed) {
+      if (collapsed) {
+        return; // No word at the caret: nothing to change.
+      }
+      const marked = el => el.style?.getPropertyValue("color") === MARKER_CSS
+        || (el.localName === "font" && el.getAttribute("color")?.toLowerCase() === MARKER_COLOR);
+      const markedNow = () => [...doc.documentElement.querySelectorAll('[style*="color"], font[color]')].filter(marked);
+      const before = new Set(markedNow());
+      exec(doc, "foreColor", MARKER_COLOR, true);
+      const points = saveSelectionPoints(doc);
+      for (const el of [...doc.body.querySelectorAll('[style*="color"], font[color]')]) {
+        if (before.has(el) || !marked(el)) {
+          continue;
+        }
+        if (el.localName === "font" && el.hasAttribute("color")) {
+          ed.removeAttribute(el, "color");
+        }
+        const style = el.getAttribute("style") ?? "";
+        if (el.style.getPropertyValue("color")) {
+          writeStyle(ed, el, declarations(style).filter(d => d.name !== "color").map(d => style.slice(d.start, d.end)).join("; "));
+        }
+        if ((el.localName === "span" || el.localName === "font") && el.attributes.length === 0) {
+          unwrapInline(ed, el);
+        }
+      }
+      // A marker left anywhere would go out with the mail: fail, so transaction() rolls the paint back.
+      if (markedNow().some(el => !before.has(el))) {
+        throw new Error("the color marker is still in the mail");
+      }
+      // The text nodes moved intact: the later paint operations need the same selection.
+      restoreSelectionPoints(doc, points);
+    }
+
     /** Survives wrapping: a point between nodes is kept as the node after it. */
     function savePoint(node, offset) {
       return node?.nodeType === 1 ? { parent: node, child: node.childNodes[offset] ?? null } : { node, offset };
@@ -698,6 +748,9 @@ var qolComposeEngine = (() => {
         case "highlight":
           exec(doc, "hiliteColor", value || "transparent", true);
           return;
+        case "removeColor":
+          removeColor(ed, doc, collapsed);
+          return;
         case "clearFormatting":
           clearFormatting(ed, doc);
           return;
@@ -824,9 +877,11 @@ var qolComposeEngine = (() => {
       return block.matches(STYLED_BLOCKS) ? formatting.styleForBlock(block.tagName) : "normal";
     }
 
+    // A source without its own text color paints "no color": the target's explicit color goes (as in Word).
     function paintOperations(format) {
-      return formatting.formatToOperations(format).filter(({ op, value }) =>
-        !(op === "fontSize" && Number.isNaN(value)) && !((op === "color" || op === "fontFamily") && !value));
+      return formatting.formatToOperations(format)
+        .filter(({ op, value }) => !(op === "fontSize" && Number.isNaN(value)) && !(op === "fontFamily" && !value))
+        .map(operation => (operation.op === "color" && !operation.value ? { op: "removeColor" } : operation));
     }
 
     function paintStyle(ed, doc, styleKey) {
@@ -1353,8 +1408,12 @@ var qolComposeEngine = (() => {
         for (const line of s.textDecorationLine.split(/\s+/)) {
           decorations.add(line);
         }
-        if (e !== block && backgroundColor === "transparent" && formatting.hexFromRgb(s.backgroundColor)) {
-          backgroundColor = s.backgroundColor;
+        if (e !== block && backgroundColor === "transparent") {
+          // The mail's own highlight, not a display override.
+          const own = realStyleOf(e)?.backgroundColor ?? s.backgroundColor;
+          if (formatting.hexFromRgb(own)) {
+            backgroundColor = own;
+          }
         }
         if (verticalAlign === "baseline" && (s.verticalAlign === "sub" || s.verticalAlign === "super")) {
           verticalAlign = s.verticalAlign;
@@ -1363,7 +1422,7 @@ var qolComposeEngine = (() => {
       return formatting.captureFormat({
         fontFamily: cs.fontFamily,
         fontSize: cs.fontSize,
-        color: cs.color,
+        color: realTextColor(el), // the mail's own color, or null for the default
         backgroundColor,
         fontWeight: cs.fontWeight,
         fontStyle: cs.fontStyle,
