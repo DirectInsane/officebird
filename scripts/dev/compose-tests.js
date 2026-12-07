@@ -57,7 +57,7 @@ function composeWindows() {
 const opened = new Set();
 const spies = new Map();
 
-async function openCompose({ html, plainText = false, type = Ci.nsIMsgCompType.New }) {
+async function openCompose({ html, plainText = false, type = Ci.nsIMsgCompType.New, identityEmail = IDENTITY_EMAIL, ribbon = true }) {
   const before = new Set(composeWindows());
   const params = Cc["@mozilla.org/messengercompose/composeparams;1"].createInstance(Ci.nsIMsgComposeParams);
   const fields = Cc["@mozilla.org/messengercompose/composefields;1"].createInstance(Ci.nsIMsgCompFields);
@@ -65,13 +65,15 @@ async function openCompose({ html, plainText = false, type = Ci.nsIMsgCompType.N
   params.composeFields = fields;
   params.type = type;
   params.format = plainText ? Ci.nsIMsgCompFormat.PlainText : Ci.nsIMsgCompFormat.HTML;
-  params.identity = MailServices.accounts.allIdentities.find(identity => identity.email === IDENTITY_EMAIL);
-  assert(params.identity, `no identity ${IDENTITY_EMAIL}; run compose-setup.js`);
+  params.identity = MailServices.accounts.allIdentities.find(identity => identity.email === identityEmail);
+  assert(params.identity, `no identity ${identityEmail}; run compose-setup.js`);
   MailServices.compose.OpenComposeWindowWithParams(null, params);
   const win = await waitFor(() => composeWindows().find(w => !before.has(w)), OPEN_MS);
   opened.add(win);
   await waitFor(() => win.composeEditorReady, OPEN_MS);
-  await waitFor(() => win.qolCompose, OPEN_MS);
+  if (ribbon) {
+    await waitFor(() => win.qolCompose, OPEN_MS);
+  }
   // Activate the window before a test opens a menu or starts a preview:
   // activating it later closes its menus and ends its preview.
   win.focus();
@@ -227,6 +229,108 @@ async function setGridlines(win, on) {
 function editorSheets(win) {
   return (globalThis.InspectorUtils ?? win.InspectorUtils).getAllStyleSheets(editorDocument(win), false).map(s => s.href);
 }
+
+const DARK_PREF = "layout.css.prefers-color-scheme.content-override"; // 0 dark, 1 light
+// On Windows the compose editor follows the system theme and ignores DARK_PREF:
+// withPrefs and setDarkPref set this one too (1 dark, 0 light).
+const SYSTEM_DARK_PREF = "ui.systemUsesDarkTheme";
+const READER_PREF = "mail.dark-reader.enabled";
+const SIG_IDENTITY_EMAIL = "signature@example.org"; // compose-setup.js
+const DARK_SHEET_MARKER = "/* officebird signature dark reader */";
+const isDarkReaderSheet = href => Boolean(href?.startsWith("data:text/css") && decodeURIComponent(href).includes(DARK_SHEET_MARKER));
+function darkSheets(win) {
+  return editorSheets(win).filter(isDarkReaderSheet);
+}
+function setDarkPref(value) {
+  Services.prefs.setIntPref(DARK_PREF, value);
+  Services.prefs.setIntPref(SYSTEM_DARK_PREF, value === 0 ? 1 : 0);
+}
+async function withPrefs(prefs, fn) {
+  if (DARK_PREF in prefs) {
+    prefs = { ...prefs, [SYSTEM_DARK_PREF]: prefs[DARK_PREF] === 0 ? 1 : 0 };
+  }
+  const saved = Object.keys(prefs).map(name => [name, Services.prefs.prefHasUserValue(name)
+    ? (typeof prefs[name] === "boolean" ? Services.prefs.getBoolPref(name) : Services.prefs.getIntPref(name)) : null]);
+  try {
+    for (const [name, value] of Object.entries(prefs)) {
+      typeof value === "boolean" ? Services.prefs.setBoolPref(name, value) : Services.prefs.setIntPref(name, value);
+    }
+    return await fn();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === null) Services.prefs.clearUserPref(name);
+      else if (typeof value === "boolean") Services.prefs.setBoolPref(name, value);
+      else Services.prefs.setIntPref(name, value);
+    }
+  }
+}
+async function waitForDark(win, dark = true) {
+  const view = editorDocument(win).defaultView;
+  await waitFor(() => view.matchMedia("(prefers-color-scheme: dark)").matches === dark, 5000);
+}
+function signatureStyles(win) {
+  const doc = editorDocument(win);
+  const root = doc.querySelector("body > .moz-signature");
+  const view = doc.defaultView;
+  return [root, ...root.querySelectorAll("*")].map(e => {
+    const s = view.getComputedStyle(e);
+    return [e.localName, s.color, s.backgroundColor, s.backgroundImage, s.mixBlendMode, s.fill];
+  });
+}
+const SIGNATURE_HTML =
+  '<div class="moz-signature">-- <br>' +
+  '<table cellpadding="0" cellspacing="0" style="font-family: Arial, sans-serif;"><tbody><tr>' +
+  '<td bgcolor="#0b5394" width="6"></td><td bgcolor="#e69138" width="6"></td>' +
+  '<td style="padding-left: 10px;">' +
+  '<p style="margin: 0; color: #333333;"><b>Max Muster</b></p>' +
+  '<p style="margin: 0; color: rgb(102, 102, 102);">Head of Sales</p>' +
+  '<p style="margin: 0;"><font color="#444444">Phone +1 555 0100</font></p>' +
+  '<p style="margin: 0;"><a href="https://example.org/" style="color: #1155cc;">example.org</a></p>' +
+  '<div style="margin-top: 4px; padding: 4px; background-color: #f3f3f3; color: #222222;">Light box</div>' +
+  '<div style="padding: 4px; background-color: #073763; color: #ffffff;">Dark bar</div>' +
+  '<p style="margin: 0;"><span style="background-color: #fff2cc;">Highlighted</span></p>' +
+  '<img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2240%22 height=%2216%22%3E%3Crect width=%2240%22 height=%2216%22 fill=%22%230b5394%22/%3E%3C/svg%3E" width="40" height="16" alt="Logo">' +
+  "</td></tr></tbody></table>" +
+  // A 1px divider made of an empty cell, as signature generators write it.
+  '<table width="320" cellpadding="0" cellspacing="0" style="margin-top: 6px;"><tbody><tr>' +
+  '<td height="1" bgcolor="#dfe3ea" style="height:1px;font-size:1px;line-height:1px;"></td>' +
+  "</tr></tbody></table></div>";
+// Per element of signatureStyles: true for a line or a bar, which keeps its background:
+// no visible text, at most 8 px high or 16 px wide (darkreader.js).
+function signatureThinTextFree(win) {
+  const root = editorDocument(win).querySelector("body > .moz-signature");
+  return [root, ...root.querySelectorAll("*")].map(e => {
+    const box = e.getBoundingClientRect();
+    return e.textContent.trim() === "" && (box.height <= 8 || box.width <= 16);
+  });
+}
+
+function switchIdentity(win, email) {
+  const identity = MailServices.accounts.allIdentities.find(i => i.email === email);
+  assert(identity, `no identity ${email}`);
+  const list = win.document.getElementById("msgIdentity");
+  const item = [...list.menupopup.querySelectorAll("menuitem")].find(i => i.getAttribute("identitykey") === identity.key);
+  assert(item, `no From item for ${email}`);
+  list.selectedItem = item;
+  (win.wrappedJSObject ?? win).LoadIdentity(false); // same sequence as MsgComposeCommands.js:647-662
+}
+
+function textElement(win, text) {
+  const doc = editorDocument(win);
+  const walker = doc.createTreeWalker(doc.body, win.NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.data.includes(text)) return node.parentElement;
+  }
+  throw new Error(`text not found: ${text}`);
+}
+// The nearest element up to the block with its own text color (inline color or <font color>).
+function ownColorHolder(win, text) {
+  for (let e = textElement(win, text); e && e.localName !== "p" && e.localName !== "body"; e = e.parentElement) {
+    if (e.style.getPropertyValue("color") || (e.localName === "font" && e.hasAttribute("color"))) return e;
+  }
+  return null;
+}
+const shownColor = (win, text) => editorDocument(win).defaultView.getComputedStyle(textElement(win, text)).color;
 
 function spyCommands(win) {
   const calls = [];
@@ -3037,6 +3141,552 @@ test("gridlines keep editorContent.css and its dark body colors", async () => {
 test("the gridlines control is disabled in plain-text mail", async () => {
   const win = await openCompose({ html: "x", plainText: true });
   assert(win.qolCompose.view.control("gridlines").disabled, "gridlines disabled");
+  closeCompose(win);
+});
+
+// Signature dark reader and the painter's real color
+
+test("a user sheet with revert !important hides inline and attribute colors in the editor", async () => {
+  const win = await openCompose({
+    html: '<p id="a" style="color: rgb(1, 2, 3);">a</p><p id="b">b</p><table><tbody><tr><td id="c" bgcolor="#ffffff">c</td></tr></tbody></table>' +
+      '<p><font id="d" color="#010203">d</font></p><p><a id="e" href="https://example.org/" style="color: rgb(1, 2, 3);">e</a> <a id="f" href="https://example.org/">f</a></p>',
+  });
+  const doc = editorDocument(win);
+  const view = doc.defaultView;
+  const cs = id => view.getComputedStyle(doc.getElementById(id));
+  const utils = view.windowUtils;
+  const url = "data:text/css;charset=utf-8," + encodeURIComponent("#a, #d, #e { color: revert !important; } #c { background-color: revert !important; }");
+  utils.loadSheetUsingURIString(url, utils.USER_SHEET);
+  try {
+    assertEqual(cs("a").color, cs("b").color);
+    assertEqual(cs("d").color, cs("b").color);
+    assertEqual(cs("e").color, cs("f").color);
+    assertEqual(cs("c").backgroundColor, "rgba(0, 0, 0, 0)");
+  } finally {
+    utils.removeSheetUsingURIString(url, utils.USER_SHEET);
+  }
+  assertEqual(cs("a").color, "rgb(1, 2, 3)");
+  closeCompose(win);
+});
+
+test("Thunderbird puts the identity's HTML signature directly in the body", async () => {
+  const win = await openCompose({ html: "<p>x</p>", identityEmail: SIG_IDENTITY_EMAIL });
+  const doc = editorDocument(win);
+  await waitFor(() => doc.querySelector(".moz-signature"), 5000);
+  assertEqual(doc.querySelectorAll("body > .moz-signature").length, 1);
+  closeCompose(win);
+});
+
+test("painter in dark mode removes, never writes, the color of text without its own color", async () => {
+  await withPrefs({ [DARK_PREF]: 0 }, async () => {
+    // The target inherits another color than the source: a written display color would
+    // show up in the HTML (Gecko drops a color that equals the inherited one).
+    const win = await openCompose({ html: '<p>plain</p><p style="color: rgb(255, 0, 0);">one</p>' });
+    await waitForDark(win);
+    const e = win.qolCompose.engine;
+    const opened = editorHTML(win);
+    select(win, "plain", 1, 1);
+    const format = e.formatAt();
+    select(win, "one");
+    assert(e.applyFormat(format) === true, "applyFormat");
+    assert(!/249, 249, 250|f9f9fa/i.test(editorHTML(win)), editorHTML(win));
+    assertEqual(format.color, null);
+    assert(ownColorHolder(win, "one") === null, editorHTML(win));
+    // The block's own color stays: only colors inside the selection go.
+    assertEqual(shownColor(win, "one"), "rgb(255, 0, 0)");
+    win.goDoCommand("cmd_undo");
+    assertEqual(editorHTML(win), opened);
+    closeCompose(win);
+  });
+});
+
+test("painter from text without its own color removes the target's text color, in light and dark mode", async () => {
+  const html = '<p>plain <span style="color: rgb(255, 0, 0);">redword</span> <font color="#ff0000">fontword</font> ' +
+    '<span style="color: rgb(255, 0, 0); letter-spacing: 2px;" title="t">spaced</span> ' +
+    '<span style="color: rgb(255, 0, 0);">redlong</span> <span style="color: rgb(0, 112, 192);">blue</span> <b style="color: rgb(255, 0, 0);">nested <i>deep</i></b></p>';
+  // Every step is checked, so a failure names all the steps that fail.
+  const problems = [];
+  const check = (label, cond, detail = "") => {
+    if (!cond) {
+      problems.push(`${label}${detail ? `: ${detail}` : ""}`);
+    }
+  };
+  // The text node that is exactly this text (textElement finds the first that includes it).
+  const exactElement = (win, text) => {
+    const doc = editorDocument(win);
+    const walker = doc.createTreeWalker(doc.body, win.NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.data === text) return node.parentElement;
+    }
+    return null;
+  };
+  for (const override of [1, 0]) {
+    await withPrefs({ [DARK_PREF]: override }, async () => {
+      const win = await openCompose({ html });
+      await waitForDark(win, override === 0);
+      const e = win.qolCompose.engine;
+      const at = step => `${override === 0 ? "dark" : "light"} ${step}`;
+      select(win, "plain", 1, 1);
+      const none = e.formatAt();
+      check(at("captured no color"), none.color === null, String(none.color));
+      // (a)
+      select(win, "redword");
+      const beforeA = editorHTML(win);
+      check(at("(a) applied"), e.applyFormat(none) === true);
+      check(at("(a) no own color"), ownColorHolder(win, "redword") === null, editorHTML(win));
+      check(at("(a) default color"), shownColor(win, "redword") === shownColor(win, "plain"), shownColor(win, "redword"));
+      const afterA = editorHTML(win);
+      win.goDoCommand("cmd_undo");
+      check(at("(a) undo restores"), editorHTML(win) === beforeA, editorHTML(win));
+      check(at("(a) red after undo"), shownColor(win, "redword") === "rgb(255, 0, 0)", shownColor(win, "redword"));
+      win.goDoCommand("cmd_redo");
+      check(at("(a) redo repaints"), editorHTML(win) === afterA, `${editorHTML(win)} != ${afterA}`);
+      // (b)
+      select(win, "fontword");
+      check(at("(b) applied"), e.applyFormat(none) === true);
+      check(at("(b) no own color"), ownColorHolder(win, "fontword") === null, editorHTML(win));
+      check(at("(b) no font color"), !/<font[^>]*color=/i.test(editorHTML(win)), editorHTML(win));
+      // (c)
+      select(win, "spaced");
+      check(at("(c) applied"), e.applyFormat(none) === true);
+      check(at("(c) no own color"), ownColorHolder(win, "spaced") === null, editorHTML(win));
+      check(at("(c) letter-spacing kept"), textElement(win, "spaced").closest('[style*="letter-spacing: 2px"]') !== null, editorHTML(win));
+      check(at("(c) title kept"), editorDocument(win).querySelector('[title="t"]') !== null, editorHTML(win));
+      // (d)
+      select(win, "redlong", 0, 3);
+      check(at("(d) applied"), e.applyFormat(none) === true);
+      const red = exactElement(win, "red");
+      check(at("(d) red split off"), red !== null, editorHTML(win));
+      let holder = null;
+      for (let el = red; el && el.localName !== "p" && el.localName !== "body"; el = el.parentElement) {
+        if (el.style.getPropertyValue("color") || (el.localName === "font" && el.hasAttribute("color"))) {
+          holder = el;
+          break;
+        }
+      }
+      check(at("(d) no own color on red"), red !== null && holder === null, editorHTML(win));
+      const view = editorDocument(win).defaultView;
+      check(at("(d) long stays red"), view.getComputedStyle(textElement(win, "long")).color === "rgb(255, 0, 0)", editorHTML(win));
+      // (e)
+      const range = select(win, "nested");
+      const deep = textElement(win, "deep").firstChild;
+      range.setEnd(deep, deep.length);
+      check(at("(e) applied"), e.applyFormat(none) === true);
+      check(at("(e) no own color"), ownColorHolder(win, "nested") === null && ownColorHolder(win, "deep") === null, editorHTML(win));
+      // The source "plain" is not bold, so the painter takes the bold off: <b> goes, <i> stays.
+      check(at("(e) i kept"), /<i>/.test(editorHTML(win)), editorHTML(win));
+      // (f)
+      select(win, "blue", 1, 1);
+      const blue = e.formatAt();
+      check(at("(f) blue captured"), blue.color === "#0070c0", String(blue.color));
+      select(win, "plain");
+      check(at("(f) applied"), e.applyFormat(blue) === true);
+      check(at("(f) plain is blue"), shownColor(win, "plain") === "rgb(0, 112, 192)", shownColor(win, "plain"));
+      closeCompose(win);
+    });
+  }
+  assert(problems.length === 0, problems.join(" | "));
+});
+
+test("painter from plain text onto link text keeps Thunderbird's link color", async () => {
+  for (const override of [1, 0]) {
+    await withPrefs({ [DARK_PREF]: override }, async () => {
+      const win = await openCompose({ html: '<p>plain <a href="https://example.org/">linkword</a> <a href="https://example.org/">other</a></p>' });
+      await waitForDark(win, override === 0);
+      const e = win.qolCompose.engine;
+      select(win, "plain", 1, 1);
+      const format = e.formatAt();
+      select(win, "linkword");
+      assert(e.applyFormat(format) === true, "applyFormat");
+      const mode = override === 0 ? "dark" : "light";
+      assert(ownColorHolder(win, "linkword") === null, `${mode}: ${editorHTML(win)}`);
+      assertEqual([mode, shownColor(win, "linkword")], [mode, shownColor(win, "other")]);
+      assert(textElement(win, "linkword").closest("a[href]") !== null, `${mode}: ${editorHTML(win)}`);
+      closeCompose(win);
+    });
+  }
+});
+
+const SIGNATURE_MAIL = "<p>Text</p>" + SIGNATURE_HTML;
+const DARK_READER_ON = { [DARK_PREF]: 0, [READER_PREF]: true };
+const mailColor = (win, text) => editorDocument(win).defaultView.getComputedStyle(textElement(win, text).closest("p, div, td")).color;
+const mailBackground = (win, text) => editorDocument(win).defaultView.getComputedStyle(textElement(win, text).closest("p, div, td")).backgroundColor;
+const isGridlinesSheet = href => Boolean(href?.endsWith("/experiments/compose/gridlines.css"));
+
+test("signature dark reader shows the colors of Thunderbird's dark reader", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const ours = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(ours);
+    assertEqual(editorDocument(ours).querySelectorAll("body > .moz-signature").length, 1);
+    await waitFor(() => darkSheets(ours).length === 1, 5000);
+    const theirs = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(theirs);
+    await waitFor(() => darkSheets(theirs).length === 1, 5000);
+    const doc = editorDocument(theirs);
+    ChromeUtils.importESModule("chrome://messenger/content/DarkReader.mjs").adaptMessageForDarkMode({ contentDocument: doc, contentWindow: doc.defaultView });
+    await waitFor(() => darkSheets(theirs).length === 0, 5000);
+    // Intended difference: Officebird keeps the backgrounds of thin elements without text
+    // (dividers, color bars), where Thunderbird's reader removes every bgcolor. The
+    // background columns of those elements are left out; everything else must match.
+    const textFree = signatureThinTextFree(ours);
+    const comparable = rows => rows.map((row, i) => (textFree[i] ? [row[0], row[1], row[4], row[5]] : row));
+    assertEqual(comparable(signatureStyles(ours)), comparable(signatureStyles(theirs)));
+    assert(mailColor(ours, "Max Muster") !== "rgb(51, 51, 51)", mailColor(ours, "Max Muster"));
+    closeCompose(ours);
+    closeCompose(theirs);
+  });
+});
+
+test("signature dark reader never changes the mail", async () => {
+  await withPrefs({ [DARK_PREF]: 1, [READER_PREF]: true }, async () => {
+    const win = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(win, false);
+    const editor = win.GetCurrentEditor();
+    // The live signature itself is compared too: the evaluation adapts only a detached copy.
+    const signatureHTML = () => editorDocument(win).querySelector("body > .moz-signature").outerHTML;
+    const snapshot = () => [signatureHTML(), editorHTML(win), editor.outputToString("text/html", 0), editor.getModificationCount(), editor.canUndo];
+    const before = snapshot();
+    setDarkPref(0);
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    assertEqual(snapshot(), before);
+    assert(!/249, 249, 250|f9f9fa/i.test(editor.outputToString("text/html", 0)), editor.outputToString("text/html", 0));
+    setDarkPref(1);
+    await waitForDark(win, false);
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    assertEqual(snapshot(), before);
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader follows the identity's signature", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: "<p>x</p>", identityEmail: SIG_IDENTITY_EMAIL });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    switchIdentity(win, IDENTITY_EMAIL);
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    switchIdentity(win, SIG_IDENTITY_EMAIL);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const cell = textElement(win, "Light cell");
+    assertEqual(editorDocument(win).defaultView.getComputedStyle(cell).backgroundColor, "rgba(0, 0, 0, 0)");
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader follows mail.dark-reader.enabled and the color scheme", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const original = () => [mailColor(win, "Max Muster"), mailBackground(win, "Light box")];
+    Services.prefs.setBoolPref(READER_PREF, false);
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    assertEqual(original(), ["rgb(51, 51, 51)", "rgb(243, 243, 243)"]);
+    Services.prefs.setBoolPref(READER_PREF, true);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    setDarkPref(1);
+    await waitForDark(win, false);
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    assertEqual(original(), ["rgb(51, 51, 51)", "rgb(243, 243, 243)"]);
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader is off while Officebird's compose setting is off", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    try {
+      await setRibbon(false);
+      const win = await openCompose({ html: SIGNATURE_MAIL, ribbon: false });
+      await waitForDark(win);
+      await sleep(600);
+      assertEqual(darkSheets(win).length, 0);
+      await setRibbon(true);
+      await waitFor(() => darkSheets(win).length === 1, 5000);
+      closeCompose(win);
+    } finally {
+      await setRibbon(true);
+    }
+  });
+});
+
+test("signature dark reader and gridlines work together", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1 && editorSheets(win).filter(isGridlinesSheet).length === 1, 5000);
+    const styles = signatureStyles(win);
+    await setGridlines(win, true);
+    assertEqual([darkSheets(win).length, editorSheets(win).filter(isGridlinesSheet).length], [1, 0]);
+    assertEqual(signatureStyles(win), styles);
+    await setGridlines(win, false);
+    assertEqual([darkSheets(win).length, editorSheets(win).filter(isGridlinesSheet).length], [1, 1]);
+    await waitForState(state => state.gridlines === false);
+    closeCompose(win);
+  });
+});
+
+test("painter copies the mail's own color, not the display color", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<p>target one</p><p>target two</p><p><span style="color: rgb(255, 0, 0);">redtarget</span></p>' +
+        '<div class="moz-signature"><p style="color: #333333;">sigcolor</p><p>signone</p><p><span style="background-color: #fff2cc;">sighl</span></p></div>',
+    });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const e = win.qolCompose.engine;
+    assert(mailColor(win, "sigcolor") !== "rgb(51, 51, 51)", mailColor(win, "sigcolor"));
+    select(win, "sigcolor", 1, 1);
+    const sigcolor = e.formatAt();
+    assertEqual(sigcolor.color, "#333333");
+    select(win, "one");
+    assert(e.applyFormat(sigcolor) === true, "applyFormat");
+    assert(/color: rgb\(51, 51, 51\)/.test(editorHTML(win)), editorHTML(win));
+    select(win, "signone", 1, 1);
+    const signone = e.formatAt();
+    assertEqual(signone.color, null);
+    select(win, "redtarget");
+    assert(e.applyFormat(signone) === true, "applyFormat");
+    assert(ownColorHolder(win, "redtarget") === null, editorHTML(win));
+    select(win, "sighl", 1, 1);
+    assertEqual(e.formatAt().highlight, "#fff2cc");
+    setDarkPref(1);
+    await waitForDark(win, false);
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    select(win, "signone", 1, 1);
+    assertEqual(e.formatAt().color, null);
+    select(win, "two", 1, 1);
+    assertEqual(e.formatAt().color, null);
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader re-evaluates edits, and skips dark-ready or rule-styled signatures", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    // (a) Only the test changes the DOM directly.
+    doc.querySelector("body > .moz-signature").insertAdjacentHTML("beforeend", '<p style="color: #555555;">added</p>');
+    await waitFor(() => mailColor(win, "added") !== "rgb(85, 85, 85)", 5000);
+    // (b)
+    doc.body.insertAdjacentHTML("afterbegin", "<style>.moz-signature p { color: #333333; }</style>");
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    closeCompose(win);
+    // (c)
+    const ready = await openCompose({ html: '<div class="moz-signature" style="filter: invert(1) hue-rotate(180deg);"><p style="color: #333333;">x</p></div>' });
+    await waitForDark(ready);
+    await sleep(600);
+    assertEqual(darkSheets(ready).length, 0);
+    closeCompose(ready);
+  });
+});
+
+test("signature dark reader keeps the backgrounds of dividers and color bars without text", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    const background = selector => doc.defaultView.getComputedStyle(doc.querySelector(selector)).backgroundColor;
+    assertEqual(background('.moz-signature td[height="1"]'), "rgb(223, 227, 234)");
+    assertEqual(background('.moz-signature td[bgcolor="#0b5394"]'), "rgb(11, 83, 148)");
+    assertEqual(background('.moz-signature td[bgcolor="#e69138"]'), "rgb(230, 145, 56)");
+    // Text on a light background still loses the background, as in the reader.
+    assertEqual(mailBackground(win, "Light box"), "rgba(0, 0, 0, 0)");
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader removes the backgrounds of large elements without text, as the reader does", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<p>Text</p><div class="moz-signature"><table cellpadding="0" cellspacing="0"><tbody><tr>' +
+        '<td class="spacer" width="40" height="40" bgcolor="#ffffff">&nbsp;</td>' +
+        '<td class="logo" width="60" height="30" bgcolor="#ffffff"><img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2250%22 height=%2220%22%3E%3Crect width=%2250%22 height=%2220%22 fill=%22%230b5394%22/%3E%3C/svg%3E" width="50" height="20" alt="Logo"></td>' +
+        '<td class="bar" width="6" bgcolor="#e69138"></td>' +
+        '<td style="color: #333333;">Name</td>' +
+        "</tr></tbody></table></div>",
+    });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    const cell = selector => doc.querySelector(`.moz-signature td.${selector}`);
+    const background = selector => doc.defaultView.getComputedStyle(cell(selector)).backgroundColor;
+    // Larger than the limits for a line or a bar (8 px high, 16 px wide).
+    const spacer = cell("spacer").getBoundingClientRect();
+    const logo = cell("logo").getBoundingClientRect();
+    assert(spacer.width > 16 && spacer.height > 8 && logo.width > 16 && logo.height > 8, JSON.stringify([spacer, logo]));
+    assertEqual(background("spacer"), "rgba(0, 0, 0, 0)");
+    assertEqual(background("logo"), "rgba(0, 0, 0, 0)");
+    assertEqual(background("bar"), "rgb(230, 145, 56)");
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader re-evaluates edits inside a .moz-signature nested in the signature", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<p>Text</p><div class="moz-signature"><p style="color: #333333;">outer</p>' +
+        '<div class="moz-signature"><p style="color: #333333;">inner</p></div></div>',
+    });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    assertEqual(doc.querySelectorAll("body > .moz-signature").length, 1);
+    doc.querySelector("body > .moz-signature .moz-signature").insertAdjacentHTML("beforeend", '<p style="color: #555555;">added</p>');
+    await waitFor(() => mailColor(win, "added") !== "rgb(85, 85, 85)", 5000);
+    assert(mailColor(win, "inner") !== "rgb(51, 51, 51)", mailColor(win, "inner"));
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader keeps lines and bars, not highlighted spaces or spacers in the background's color", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<p>Text</p><div class="moz-signature">' +
+        '<p style="color: #333333;">word<span class="gap" style="background: white;">&nbsp;</span>word</p>' +
+        '<table bgcolor="#ffffff" cellpadding="0" cellspacing="0"><tbody><tr><td style="color: #333333;">Boxed</td></tr>' +
+        '<tr><td class="spacer" height="4" bgcolor="#ffffff"></td></tr></tbody></table>' +
+        '<table cellpadding="0" cellspacing="0"><tbody><tr><td class="bar" width="6" bgcolor="#e69138"></td><td style="color: #333333;">Name</td></tr></tbody></table>' +
+        '<table width="320" cellpadding="0" cellspacing="0"><tbody><tr>' +
+        '<td class="divider" height="1" bgcolor="#dfe3ea" style="height:1px;font-size:1px;line-height:1px;"></td></tr></tbody></table>' +
+        "</div>",
+    });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    const background = selector => doc.defaultView.getComputedStyle(doc.querySelector(`.moz-signature .${selector}`)).backgroundColor;
+    assertEqual(background("gap"), "rgba(0, 0, 0, 0)");
+    assertEqual(background("spacer"), "rgba(0, 0, 0, 0)");
+    assertEqual(background("bar"), "rgb(230, 145, 56)");
+    assertEqual(background("divider"), "rgb(223, 227, 234)");
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader re-evaluates when an image in the signature loads", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<p>Text</p><div class="moz-signature"><table cellpadding="0" cellspacing="0"><tbody><tr>' +
+        '<td class="pic" bgcolor="#ffffff"><img class="late" alt=""></td><td style="color: #333333;">Name</td>' +
+        "</tr></tbody></table></div>",
+    });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    const pic = doc.querySelector(".moz-signature td.pic");
+    const background = () => doc.defaultView.getComputedStyle(pic).backgroundColor;
+    // Without the image the cell is a thin line and keeps its color.
+    assert(pic.getBoundingClientRect().width <= 16, JSON.stringify(pic.getBoundingClientRect()));
+    assertEqual(background(), "rgb(255, 255, 255)");
+    // No width or height: only the loaded image gives the cell its size. "src" is not an
+    // observed attribute, so only the load can start the new evaluation.
+    doc.querySelector("img.late").src = "data:image/svg+xml," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="30"><rect width="50" height="30" fill="#0b5394"/></svg>');
+    await waitFor(() => background() === "rgba(0, 0, 0, 0)", 5000);
+    assert(pic.getBoundingClientRect().width > 16, JSON.stringify(pic.getBoundingClientRect()));
+    closeCompose(win);
+  });
+});
+
+test("painter in dark mode never writes a color the text does not show, such as a quote's", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<blockquote type="cite" style="color: #333333;"><p>quoted</p></blockquote><p style="color: rgb(255, 0, 0);">dst</p>',
+    });
+    await waitForDark(win);
+    // Thunderbird's own quote color wins over the quote's inline color.
+    assert(shownColor(win, "quoted") !== "rgb(51, 51, 51)", shownColor(win, "quoted"));
+    const e = win.qolCompose.engine;
+    select(win, "quoted", 1, 1);
+    const format = e.formatAt();
+    select(win, "dst");
+    assert(e.applyFormat(format) === true, "applyFormat");
+    assert(!/249, 249, 250|f9f9fa/i.test(editorHTML(win)), editorHTML(win));
+    assertEqual([format.color, shownColor(win, "quoted")], [null, shownColor(win, "quoted")]);
+    closeCompose(win);
+  });
+});
+
+test("painter never writes the display color for a source color that is not a literal", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: '<p><span style="color: var(--x);">src</span></p><p style="color: rgb(255, 0, 0);">dst</p>' });
+    await waitForDark(win);
+    assert(/var\(--x\)/.test(textElement(win, "src").getAttribute("style") ?? ""), editorHTML(win));
+    const e = win.qolCompose.engine;
+    select(win, "src", 1, 1);
+    const format = e.formatAt();
+    select(win, "dst");
+    assert(e.applyFormat(format) === true, "applyFormat");
+    assert(!/249, 249, 250|f9f9fa/i.test(editorHTML(win)), editorHTML(win));
+    assertEqual(format.color, null);
+    closeCompose(win);
+  });
+});
+
+test("signature dark reader re-evaluates style text, head styles and link media", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({ html: SIGNATURE_MAIL });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    const doc = editorDocument(win);
+    // The text of a <style> changes (characterData only).
+    doc.body.insertAdjacentHTML("afterbegin", "<style>.unused-rule { margin: 0; }</style>");
+    await sleep(400);
+    assertEqual(darkSheets(win).length, 1);
+    doc.body.querySelector("style").firstChild.data = ".moz-signature p { color: #333333; }";
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    doc.body.querySelector("style").firstChild.data = ".unused-rule { margin: 0; }";
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    // A <style> in the head.
+    const headStyle = doc.createElement("style");
+    headStyle.textContent = ".moz-signature p { color: #333333; }";
+    doc.head.append(headStyle);
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    headStyle.remove();
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    // A <link> whose media starts to apply.
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.media = "print";
+    link.href = "data:text/css," + encodeURIComponent(".moz-signature p { color: #333333; }");
+    doc.head.append(link);
+    await sleep(400);
+    assertEqual(darkSheets(win).length, 1);
+    link.media = "all";
+    await waitFor(() => darkSheets(win).length === 0, 5000);
+    closeCompose(win);
+  });
+});
+
+test("painter never reads colors measured before a signature edit", async () => {
+  await withPrefs(DARK_READER_ON, async () => {
+    const win = await openCompose({
+      html: '<p>target</p><div class="moz-signature"><p style="color: #333333;">sigcolor</p></div>',
+    });
+    await waitForDark(win);
+    await waitFor(() => darkSheets(win).length === 1, 5000);
+    textElement(win, "sigcolor").setAttribute("style", "color: #444444;");
+    // Let the observer run, but not the debounced re-evaluation.
+    await sleep(0);
+    const e = win.qolCompose.engine;
+    select(win, "sigcolor", 1, 1);
+    assertEqual(e.formatAt().color, "#444444");
+    closeCompose(win);
+  });
+});
+
+test("painting no color keeps a mail color equal to the marker and succeeds", async () => {
+  const win = await openCompose({ html: '<p>plain <span style="color: rgb(1, 2, 3);">marked</span> <span style="color: rgb(255, 0, 0);">redword</span></p>' });
+  const e = win.qolCompose.engine;
+  select(win, "plain", 1, 1);
+  const none = e.formatAt();
+  select(win, "redword");
+  assert(e.applyFormat(none) === true, "applyFormat");
+  assert(ownColorHolder(win, "redword") === null, editorHTML(win));
+  assertEqual(ownColorHolder(win, "marked")?.style.color, "rgb(1, 2, 3)");
   closeCompose(win);
 });
 

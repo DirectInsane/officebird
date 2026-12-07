@@ -10,11 +10,15 @@ const SHEET_PATH = "experiments/compose/ribbon.css";
 // Agent sheet for the editor document: hides Thunderbird's red lines on borderless tables.
 const GRIDLINES_SHEET_PATH = "experiments/compose/gridlines.css";
 const GRIDLINES_ID = "gridlines";
+// Thunderbird's dark reader: its module (adaptMessageForDarkMode) and its on/off pref.
+const DARK_READER_URL = "chrome://messenger/content/DarkReader.mjs";
+const DARK_READER_PREF = "mail.dark-reader.enabled";
 // Must match ribbon.css, which hides Thunderbird's own bars only while it is set.
 const ATTACHED_ATTR = "data-qol-ribbon";
 // Classic scripts in load order, each with the one global it defines.
 const SCRIPTS = [
   ["qolFormatting", "experiments/compose/formatting.js"],
+  ["qolDarkReader", "experiments/compose/darkreader.js"],
   ["qolComposeLabels", "experiments/compose/labels.js"],
   ["qolRibbonDefinition", "experiments/compose/definition.js"],
   ["qolRibbonView", "experiments/compose/view.js"],
@@ -179,6 +183,8 @@ class RibbonManager {
     this.warned = false;
     this.libs = null;
     this.fonts = null;
+    this.darkReaderModule = undefined; // undefined: not tried; null: unavailable
+    this.darkReaderPrefObserver = { observe: () => this.scheduleDarkReaders() };
     try {
       this.libs = Object.fromEntries(SCRIPTS.map(([name, path]) => [name, loadAddonScript(extension, path)[name]]));
     } catch (e) {
@@ -199,6 +205,7 @@ class RibbonManager {
         chromeURLs: [COMPOSE_URL],
         onLoadWindow: win => this.watch(win),
       });
+      Services.prefs.addObserver(DARK_READER_PREF, this.darkReaderPrefObserver);
     }
     return { ...this.features };
   }
@@ -212,6 +219,7 @@ class RibbonManager {
   teardown() {
     if (this.started) {
       ExtensionSupport.unregisterWindowListener(this.listenerId);
+      Services.prefs.removeObserver(DARK_READER_PREF, this.darkReaderPrefObserver);
       this.started = false;
     }
     for (const win of [...this.windows.keys()]) {
@@ -231,6 +239,61 @@ class RibbonManager {
 
   // Windows
 
+  scheduleDarkReaders() {
+    for (const entry of this.windows.values()) {
+      entry.darkReader?.schedule(0);
+    }
+  }
+
+  // Thunderbird's adaptMessageForDarkMode, or null (the feature is then off).
+  darkReaderAdapter() {
+    if (this.darkReaderModule === undefined) {
+      try {
+        const m = ChromeUtils.importESModule(DARK_READER_URL);
+        this.darkReaderModule = typeof m.adaptMessageForDarkMode === "function" ? m : null;
+        if (!this.darkReaderModule) {
+          log("signature dark reader unavailable: DarkReader.mjs has no adaptMessageForDarkMode");
+        }
+      } catch (e) {
+        this.darkReaderModule = null;
+        log("signature dark reader unavailable", e);
+      }
+    }
+    return this.darkReaderModule?.adaptMessageForDarkMode ?? null;
+  }
+
+  createDarkReader(win) {
+    const adapt = this.libs?.qolDarkReader ? this.darkReaderAdapter() : null;
+    if (!adapt) {
+      return null;
+    }
+    try {
+      return this.libs.qolDarkReader.create(win, {
+        adapt: browser => adapt(browser),
+        InspectorUtils: globalThis.InspectorUtils ?? win.InspectorUtils ?? null,
+        // Decided by the user: Officebird's compose setting and Thunderbird's dark reader pref.
+        isEnabled: () => this.config?.ribbon === true && Services.prefs.getBoolPref(DARK_READER_PREF, false),
+        log,
+      });
+    } catch (e) {
+      log("signature dark reader not started", e);
+      return null;
+    }
+  }
+
+  // The color the sent mail gives the text at el (null: no own color). Never throws.
+  realTextColor(win, el) {
+    try {
+      return this.libs.qolDarkReader.realTextColor(el, {
+        InspectorUtils: globalThis.InspectorUtils ?? win.InspectorUtils ?? null,
+        realStyleOf: e => this.windows.get(win)?.darkReader?.realStyleOf(e) ?? null,
+      });
+    } catch (e) {
+      log("real text color not read", e);
+      return null;
+    }
+  }
+
   watch(win) {
     if (this.windows.has(win)) {
       return;
@@ -240,12 +303,17 @@ class RibbonManager {
     const onReady = () => {
       this.refresh(win);
       this.applyDefaultSet(win);
+      this.windows.get(win)?.darkReader?.bind();
     };
     const onUnload = () => this.forget(win);
     win.addEventListener("compose-editor-ready", onReady);
     win.addEventListener("unload", onUnload, { once: true });
-    this.windows.set(win, { onReady, onUnload, opened: false });
+    const entry = { onReady, onUnload, opened: false, darkReader: this.createDarkReader(win) };
+    this.windows.set(win, entry);
     this.refresh(win);
+    if (win.composeEditorReady) {
+      entry.darkReader?.bind();
+    }
   }
 
   forget(win) {
@@ -256,6 +324,11 @@ class RibbonManager {
     this.windows.delete(win);
     win.removeEventListener("compose-editor-ready", entry.onReady);
     win.removeEventListener("unload", entry.onUnload);
+    try {
+      entry.darkReader?.destroy();
+    } catch (e) {
+      log("signature dark reader cleanup failed", e);
+    }
     this.detach(win);
   }
 
@@ -271,6 +344,7 @@ class RibbonManager {
     } else {
       this.detach(win);
     }
+    this.windows.get(win)?.darkReader?.schedule(0);
   }
 
   attach(win) {
@@ -348,6 +422,8 @@ class RibbonManager {
         .map(c => c.id);
       controller.engine = qolComposeEngine.create(win, {
         formatting: qolFormatting,
+        realTextColor: el => this.realTextColor(win, el),
+        realStyleOf: el => this.windows.get(win)?.darkReader?.realStyleOf(el) ?? null,
         onPreviewEnd: () => controller.sync?.schedule(),
         onPaintChange: () => {
           for (const id of painterIds) {

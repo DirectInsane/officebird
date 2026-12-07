@@ -22,4 +22,19 @@ if (!account) {
   account.addIdentity(identity);
   MailServices.accounts.saveAccountInfo?.();
 }
+// Second identity with an HTML signature for the signature dark reader tests.
+const SIG_EMAIL = "signature@example.org";
+const SIG_HTML = '<p style="color: #333333;">Signature Tester</p><table><tbody><tr><td bgcolor="#ffffff" style="color: #444444;">Light cell</td></tr></tbody></table>';
+let sigIdentity = account.identities.find(i => i.email === SIG_EMAIL);
+if (!sigIdentity) {
+  sigIdentity = MailServices.accounts.createIdentity();
+  sigIdentity.email = SIG_EMAIL;
+  sigIdentity.fullName = "Signature Tester";
+  account.addIdentity(sigIdentity);
+}
+sigIdentity.composeHtml = true;
+sigIdentity.attachSignature = false;
+sigIdentity.htmlSigFormat = true;
+sigIdentity.htmlSigText = SIG_HTML;
+MailServices.accounts.saveAccountInfo?.();
 return { account: account.key, identity: account.defaultIdentity.email };
